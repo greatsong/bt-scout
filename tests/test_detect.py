@@ -3,7 +3,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "firmware"))
-from detect import History, Hunt, Peers, hunt_frame, RfWatch, expand_frame, limit_current, Tracker, WifiTracker, is_fixed, led_frame, parse, share_pack, share_parse, unit_code, unit_name  # noqa: E402
+from detect import History, Hunt, Near, Peers, alive_blink, share_sender, hunt_frame, RfWatch, expand_frame, limit_current, Tracker, WifiTracker, is_fixed, led_frame, parse, share_pack, share_parse, unit_code, unit_name  # noqa: E402
 
 IPHONE = bytes([2, 1, 0x1A, 7, 0xFF, 0x4C, 0x00, 0x10, 0x03, 1, 2, 3])
 AIRPODS = bytes([6, 0xFF, 0x4C, 0x00, 0x07, 0x01, 0x00])
@@ -237,6 +237,39 @@ class ShareTest(unittest.TestCase):
         for adv in (IPHONE, AIRPODS, BUDS, SAMSUNG):
             self.assertIsNone(share_parse(adv))
         self.assertIsNotNone(share_parse(share_pack([(0x11, 0, 0, 0)])))
+
+
+class HubTest(unittest.TestCase):
+    def test_sender_is_first_fresh_entry(self):
+        a = Peers(own=0x13)
+        a.heard(100, [(0x11, 1, 2, 0)])
+        self.assertEqual(share_sender(share_parse(a.pack(100, 0, 3))), 0x13)
+        self.assertEqual(share_sender([(0x11, 1, 2, 8)]), 0)    # 전해 준 것만 있으면 보낸 이를 모름
+        self.assertEqual(share_sender([]), 0)
+
+    def test_near_picks_strongest_without_flicker(self):
+        n = Near(keep=5, hold=3, margin=6)
+        self.assertIsNone(n.status(0))
+        for t in range(3):
+            n.heard(t, 0x11, -60)
+            n.heard(t, 0x12, -75)
+        self.assertEqual(n.status(2)["u"], "1학년 1,2반")
+        # 3,4반 쪽으로 걸어감: 조금 더 세진 것만으로는 바로 바뀌지 않는다
+        for t in range(3, 12):
+            n.heard(t, 0x11, -66)
+            n.heard(t, 0x12, -64)
+        self.assertEqual(n.pick(4), 0x11)
+        self.assertEqual(n.pick(8), 0x12)     # 3초 넘게 이어지면 바뀜
+        # 6dB 넘게 세면 바로 바뀜
+        n.heard(12, 0x13, -40); n.heard(12, 0x13, -40)
+        self.assertEqual(n.pick(12), 0x13)
+        self.assertIsNone(n.pick(30))         # 5초 넘게 못 들으면 비움
+
+    def test_double_blink_in_service_window(self):
+        on = [t for t in range(50) if alive_blink(t, True)]
+        self.assertEqual(on, [0, 1, 4, 5])
+        self.assertEqual(led_frame(0, 0, 0, 4, double=True)[0], (0, 40, 0))
+        self.assertEqual(led_frame(0, 0, 0, 3, double=True)[0], (0, 0, 0))
 
 
 class HuntTest(unittest.TestCase):

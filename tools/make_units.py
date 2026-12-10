@@ -48,7 +48,10 @@ def main():
         cfg = base
         for key, value in unit.items():
             cfg = set_value(cfg, key, value)
-        name = "%d학년_%s반" % (unit["GRADE"], unit["CLASSES"])
+        if unit.get("ROLE") == "hub":
+            name = "들고_다니는_감지기(SCOUT-T)"
+        else:
+            name = "%d학년_%s반" % (unit["GRADE"], unit["CLASSES"])
         with zipfile.ZipFile(os.path.join(DIST, name + ".zip"), "w", zipfile.ZIP_DEFLATED) as z:
             z.writestr("config.py", cfg)
             for f in ("main.py", "detect.py", "page.html"):

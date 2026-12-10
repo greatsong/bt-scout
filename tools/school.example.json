@@ -4,7 +4,8 @@
     "AP_NAME": "SCOUT",
     "AP_PASSWORD": "12345678",
     "LED_TYPE": "stick",
-    "LED_COUNT": 10
+    "LED_COUNT": 10,
+    "AP_ALWAYS": false
   },
   "units": [
     {
@@ -46,6 +47,10 @@
       "GRADE": 2,
       "CLASSES": "7,8",
       "AP_CHANNEL": 6
+    },
+    {
+      "ROLE": "hub",
+      "AP_CHANNEL": 11
     }
   ]
 }

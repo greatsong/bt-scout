@@ -49,6 +49,8 @@ button.on{background:var(--ink);color:var(--bg);border-color:var(--ink)}
 .unit.sel{outline:2px solid #d7e6dd;outline-offset:1px}
 .unit.live{border-color:#7dffb5}
 .unit.none{opacity:.45;border-style:dashed}
+.unit.old{opacity:.45;filter:grayscale(1)}
+#apnote{margin:6px 0 0}
 .unit.bt{border-color:#5aa9ff;box-shadow:0 0 14px rgba(90,169,255,.35),inset 0 0 18px rgba(90,169,255,.12)}
 .unit.wf{border-color:#ff6b6b;box-shadow:0 0 14px rgba(255,107,107,.4),inset 0 0 18px rgba(255,107,107,.13)}
 .unit.up:after{content:"";position:absolute;inset:-1px;border-radius:11px;border:2px solid currentColor;opacity:0;animation:rise 2s ease-out infinite;pointer-events:none}
@@ -156,6 +158,7 @@ details.grp .card{background:var(--bg)}
   <button id="tb-set" onclick="tab('set')">설정</button>
 </nav>
 <div id="err"></div>
+<div class="sub" id="apnote"></div>
 
 <section id="t-now">
 <div class="scope">
@@ -263,6 +266,8 @@ details.grp .card{background:var(--bg)}
 <script>
 var S=null,CUR=null,SEL=null,HOURS=3,MEM={},TAB='now',WIN=20,AGO=10,VIEW='num';
 var GRADES=[2,1],PAIRS=['1,2','3,4','5,6','7,8'];
+// 들고 다니는 감지기(허브)에 붙어 있으면 HUB에 그 이름, NEAR에 지금 가장 가까운 고정 감지기 이름
+var HUB=null,NEAR=null,SSID='SCOUT',STALE=30;
 function uname(g,p){return g+'학년 '+p+'반'}
 function $(id){return document.getElementById(id)}
 function esc(s){return String(s).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
@@ -289,6 +294,11 @@ function kc(u){return u.lt&&u.lt>(u.got||0)?u.lc:(u.counts||[0,0,0])}
 function seenAt(u){return Math.max(u.got||0,u.lt||0)}
 function relayed(u){return !!(u.lt&&u.lt>(u.got||0))}
 function cur(u){var k=kc(u);return k[0]+k[1]}
+// 허브: 30초 넘게 소식이 없는 칸은 회색으로 두고 합계에서 뺀다.
+function stale(u){return !!HUB&&Date.now()-seenAt(u)>STALE*1000}
+function agoS(ms){var s=Math.round((Date.now()-ms)/1000);return HUB&&s<120?(s<3?'방금':s+'초 전'):ago(ms)}
+function liveName(){return HUB?NEAR:CUR}
+function liveTag(){return HUB?'● 가까움':'● 연결됨'}
 function past(u,mins){
   // 수집 시점보다 mins분 전에 잡혀 있던 수. 그때 기록이 없으면 null.
   var t=u.now-mins*60;if(t<u.start)return null;
@@ -328,19 +338,19 @@ function present(u){
   return out;
 }
 function nrow(name,label){
-  var u=MEM[name],live=name===CUR;
-  var h='<div class="nrow'+(name===SEL?' sel':'')+'" onclick="pick(\''+name+'\')"><div class="nl">'+esc(label)+'<small'+(live?' class="on"':'')+'>'+(live?'● 연결됨':u?ago(seenAt(u))+(relayed(u)?' · 전달':''):'소식 없음')+'</small></div>';
+  var u=MEM[name],live=name===liveName();
+  var h='<div class="nrow'+(name===SEL?' sel':'')+'" onclick="pick(\''+name+'\')"><div class="nl">'+esc(label)+'<small'+(live?' class="on"':'')+'>'+(live?liveTag()+(HUB&&u?' · '+agoS(seenAt(u)):''):u?agoS(seenAt(u))+(relayed(u)?' · 전달':''):'소식 없음')+'</small></div>';
   if(!u)return h+'<div class="none">아직 소식 없음</div></div>';
-  if(!live&&relayed(u))return h+'<div class="none">'+(cur(u)?cur(u)+'대 감지 · 기기 이름은 그 감지기 와이파이에 붙으면 보입니다':'잡힌 기기 없음')+'</div></div>';
+  if((HUB||!live)&&relayed(u))return h+'<div class="none">'+(cur(u)?cur(u)+'대 감지 · '+(HUB?(live?'지금 레이더 탭에 보이는 것이 이 근처 기기입니다':'그 감지기 앞에 가면 레이더 탭에 기기 이름이 보입니다'):'기기 이름은 그 감지기 와이파이에 붙으면 보입니다'):'잡힌 기기 없음')+'</div></div>';
   var f=present(u),ch='';
   f.forEach(function(x){ch+='<span class="chip '+x[0]+'">'+esc(x[1])+(x[2]>1?' ×'+x[2]:'')+'</span>'});
   return h+(ch?'<div class="chips">'+ch+'</div>':'<div class="none">잡힌 기기 없음</div>')+'</div>';
 }
 function setV(v){VIEW=v;save();drawMap()}
 function cell(name,label){
-  var u=MEM[name],live=name===CUR,c=u?cur(u):0,k=u?kc(u):[0,0,0],wf=k[0],p=u?past(u,AGO):null;
-  var cls='unit'+(live?' live':'')+(name===SEL?' sel':'')+(u?'':' none')+(wf?' wf':c?' bt':'')+(p!==null&&c>p?' up':'');
-  var h='<div class="'+cls+'" onclick="pick(\''+name+'\')"><div class="row"><span class="nm">'+esc(label||name)+'</span><span class="when'+(live?' on':'')+'">'+(live?'● 연결됨':u?ago(seenAt(u))+(relayed(u)?' · 전달':''):'')+'</span></div>';
+  var u=MEM[name],live=name===liveName(),c=u?cur(u):0,k=u?kc(u):[0,0,0],wf=k[0],p=u?past(u,AGO):null;
+  var cls='unit'+(live?' live':'')+(name===SEL?' sel':'')+(u?'':' none')+(u&&stale(u)?' old':'')+(wf?' wf':c?' bt':'')+(p!==null&&c>p?' up':'');
+  var h='<div class="'+cls+'" onclick="pick(\''+name+'\')"><div class="row"><span class="nm">'+esc(label||name)+'</span><span class="when'+(live?' on':'')+'">'+(live?liveTag()+(HUB&&u?' · '+agoS(seenAt(u)):''):u?agoS(seenAt(u))+(relayed(u)?' · 전달':''):'')+'</span></div>';
   if(!u)return h+'<div class="mix">아직 소식 없음</div></div>';
   h+='<div class="big">'+c+'<small>대</small>'+delta(c,p)+'</div>';
   h+='<div class="mix">'+(c?(k[1]?'<span class="b">블루투스 '+k[1]+'</span> ':'')+(wf?'<span class="h">와이파이 '+wf+'</span> ':''):'감지 없음 ')+(p!==null?'· '+AGO+'분 전 '+p:'· '+AGO+'분 전 기록 없음')+'</div>';
@@ -352,7 +362,7 @@ function cell(name,label){
 }
 function sum(names){
   var c=0,p=0,n=0,pn=0;
-  names.forEach(function(x){var u=MEM[x];if(!u)return;n++;c+=cur(u);var q=past(u,AGO);if(q!==null){pn++;p+=q}});
+  names.forEach(function(x){var u=MEM[x];if(!u||stale(u))return;n++;c+=cur(u);var q=past(u,AGO);if(q!==null){pn++;p+=q}});
   return {c:c,p:pn?p:null,n:n};
 }
 function drawMap(){
@@ -366,13 +376,13 @@ function drawMap(){
     h+='<div class="floor"><div class="fl"><b>'+g+'학년</b></div>'+side('1 ~ 4반',0,1)+(VIEW==='name'?'':'<div class="yard">중정</div>')+side('5 ~ 8반',2,3)+'</div>';
   });
   var extra='';
-  Object.keys(MEM).sort().forEach(function(n){if(!known[n]&&/^[\w가-힣, -]+$/.test(n))extra+=cell(n)});
+  Object.keys(MEM).sort().forEach(function(n){if(!known[n]&&n!==HUB&&n!=='들고 다니는 감지기'&&/^[\w가-힣, -]+$/.test(n))extra+=cell(n)});
   if(extra)h+='<div class="floor"><div class="fl"><b>기타</b></div><div class="side">'+extra+'</div></div>';
   $('map').innerHTML=h;
   var t=sum(all);
   $('btot').className='bt1'+(t.c?' hit':'');
-  $('btot').innerHTML=t.n?'지금 '+t.c+'대'+(t.p!==null?' '+delta(t.c,t.p):''):'감지기에 붙으면 채워집니다';
-  $('bsub').textContent=t.n?'소식 있는 감지기 '+t.n+'/8'+(t.p!==null?' · '+AGO+'분 전 '+t.p+'대':''):'';
+  $('btot').innerHTML=t.n?'지금 '+t.c+(HUB?'건':'대')+(t.p!==null?' '+delta(t.c,t.p):''):(HUB?'감지기 가까이 가면 채워집니다':'감지기에 붙으면 채워집니다');
+  $('bsub').textContent=HUB?'수신 '+t.n+'/8 (30초 안)'+(t.c?' · 두 감지기가 같은 기기를 함께 셀 수 있습니다':'')+(NEAR?' · 가까운 곳 '+NEAR:''):t.n?'소식 있는 감지기 '+t.n+'/8'+(t.p!==null?' · '+AGO+'분 전 '+t.p+'대':''):'';
   $('nall').textContent=t.c?'('+t.c+')':'';
   [1,3,6].forEach(function(x){$('h'+x).className=x===HOURS?'on':''});
   [5,10,30].forEach(function(x){$('a'+x).className=x===AGO?'on':''});
@@ -392,7 +402,7 @@ function evHtml(u){
 }
 function drawEvents(){
   var u=MEM[SEL];$('selname').textContent=SEL||'-';
-  $('events').innerHTML=u&&u.got?evHtml(u):'<span class="sub">'+(u?'이웃 감지기가 전해 준 대수만 있습니다. 기기 이름과 기록은 그 감지기 와이파이에 붙으면 보입니다.':'이 감지기에는 아직 들르지 않았습니다.')+'</span>';
+  $('events').innerHTML=u&&u.got?evHtml(u):'<span class="sub">'+(u?(HUB?'전해 들은 대수만 있습니다. 기록을 보려면 그 감지기의 BOOTSEL 단추를 2초 누른 뒤 와이파이 SCOUT에 붙습니다.':'이웃 감지기가 전해 준 대수만 있습니다. 기기 이름과 기록은 그 감지기 와이파이에 붙으면 보입니다.'):'이 감지기에는 아직 들르지 않았습니다.')+'</span>';
   var m=MEM[CUR];$('myname').textContent=CUR||'-';
   $('myevents').innerHTML=m?evHtml(m):'<span class="sub">기록을 받아 오는 중입니다.</span>';
 }
@@ -454,13 +464,17 @@ function lists(s){
   $('wnote').textContent=s.wok===false?'핫스팟 탐지가 동작하지 않습니다. 블루투스만 감지 중입니다.':s.wok===null?'핫스팟 탐지: 첫 훑기를 기다리는 중입니다.':'핫스팟 탐지 동작 중. 화면을 보는 동안에는 1분에 한 번 훑으며 그때 2~3초 멈춥니다.';
 }
 function show(s){
-  S=s;$('err').textContent='';$('unit').textContent=s.unit;
+  S=s;$('err').textContent='';$('unit').textContent=s.unit;if(s.ssid)SSID=s.ssid;
+  var hub=s.role==='hub'?s.unit:null,nn=s.near?s.near.u:null,moved=hub!==HUB||nn!==NEAR;HUB=hub;NEAR=nn;
+  $('apnote').textContent=s.apleft!=null?'이 감지기의 와이파이는 '+Math.max(1,Math.ceil(s.apleft/60))+'분 뒤 꺼집니다(화면을 보는 동안은 켜져 있음). 다시 켜려면 BOOTSEL 단추를 2초 누릅니다.':'';
+  if(moved&&TAB==='all')drawMap();
+  var who=HUB?(NEAR?NEAR+' 근처':'내 주변'):s.unit;
   if(CUR!==s.unit){CUR=s.unit;if(!SEL||!MEM[SEL])SEL=CUR;getH()}
   $('th').textContent=s.th;$('base').textContent=s.base;
   var b=$('banner');
-  if(s.learn>0){b.className='st learn';b.textContent=s.unit+' · 기준 측정 중 '+s.learn+'초'}
-  else if(s.alerts>0){b.className='st hit';b.textContent=s.unit+' · 감지됨 '+s.alerts+'건'}
-  else{b.className='st';b.textContent=s.unit+' · 감지된 기기 없음'}
+  if(s.learn>0){b.className='st learn';b.textContent=who+' · 기준 측정 중 '+s.learn+'초'}
+  else if(s.alerts>0){b.className='st hit';b.textContent=who+' · 감지됨 '+s.alerts+'건'}
+  else{b.className='st';b.textContent=who+' · 감지된 기기 없음'}
   radar(s);
   lists(s);
   if(s.hunt&&!HUNT)huntPoll();
@@ -491,7 +505,7 @@ function get(u){
   .catch(function(){BUSY=0;FAIL++;
     // 감지기를 옮겨 붙는 몇 초 동안은 끊김 띠를 띄우지 않는다.
     if(FAIL<3)return;
-    $('err').textContent=FAIL>=6?'감지기와 연결이 끊겼습니다. 와이파이 설정에서 SCOUT를 껐다 켜 보세요.':'감지기와 다시 연결하는 중입니다.';
+    $('err').textContent=FAIL>=6?'감지기와 연결이 끊겼습니다. 와이파이 설정에서 '+SSID+'를 껐다 켜 보세요.':'감지기와 다시 연결하는 중입니다.';
     CUR=null;drawMap()});
 }
 function getH(){

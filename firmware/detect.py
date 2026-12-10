@@ -315,12 +315,16 @@ class RfWatch:
 LED_OFF = (0, 0, 0)
 
 
-def alive_blink(tick):
-    """켜져 있다는 표시: 5초(tick 50)마다 0.5초 켠다."""
+def alive_blink(tick, double=False):
+    """켜져 있다는 표시: 5초(tick 50)마다 0.5초 켠다.
+    double이면 짧게 두 번 깜박인다(고정 감지기의 와이파이가 켜져 있는 점검 창)."""
+    if double:
+        t = tick % 50
+        return t < 2 or 4 <= t < 6
     return tick % 50 < 5
 
 
-def led_frame(n_hot, n_bt, n_rf, tick, learning=False, n=10, bright=40):
+def led_frame(n_hot, n_bt, n_rf, tick, learning=False, n=10, bright=40, double=False):
     """LED 10개에 켤 색을 정한다. tick은 0.1초마다 1씩 느는 수.
 
     빨강 = 와이파이(핫스팟, 기기 간 직접 연결),
@@ -335,7 +339,7 @@ def led_frame(n_hot, n_bt, n_rf, tick, learning=False, n=10, bright=40):
     present = [[c, k] for c, k in kinds if k > 0]
     frame = []
     if not present:
-        frame = [green if alive_blink(tick) else LED_OFF] + [LED_OFF] * (n - 1)
+        frame = [green if alive_blink(tick, double) else LED_OFF] + [LED_OFF] * (n - 1)
     else:
         # 칸이 모자라도 잡힌 종류마다 최소 한 칸은 보이게 한다.
         take = [1] * len(present)
@@ -618,3 +622,57 @@ class Peers:
     def status(self, now):
         self._drop_old(now)
         return [{"u": unit_name(c), "c": [d[0], d[1], 0], "age": now - d[2]} for c, d in sorted(self.d.items())]
+
+
+def share_sender(entries):
+    """광고를 보낸 감지기의 코드. 고정 감지기는 자기 현황을 맨 앞에 나이 0으로 싣는다."""
+    if entries and entries[0][3] == 0 and entries[0][0]:
+        return entries[0][0]
+    return 0
+
+
+class Near:
+    """들고 다니는 감지기: 고정 감지기의 광고를 직접 들은 세기로 '지금 가까운 곳'을 고른다.
+
+    세기는 한 번 한 번 흔들리므로 평균을 내고, 1등이 바뀌어도 hold초 동안 이어지거나
+    margin dB 넘게 세야 바꾼다(감지기 사이를 지날 때 이름이 깜박이지 않게).
+    """
+
+    def __init__(self, keep=5, hold=3, margin=6):
+        self.keep, self.hold, self.margin = keep, hold, margin
+        self.r = {}          # 코드 → [평균 세기, 마지막으로 들은 시각]
+        self.cur = None
+        self.cand = None
+        self.cand_t = 0
+
+    def heard(self, now, code, rssi):
+        d = self.r.get(code)
+        if d is None or now - d[1] > self.keep:
+            self.r[code] = [float(rssi), now]
+        else:
+            d[0] = d[0] * 0.7 + rssi * 0.3
+            d[1] = now
+
+    def pick(self, now):
+        live = {c: d[0] for c, d in self.r.items() if now - d[1] <= self.keep}
+        if not live:
+            self.cur = self.cand = None
+            return None
+        best = max(live, key=lambda c: live[c])
+        if self.cur not in live:
+            self.cur, self.cand = best, None
+        elif best == self.cur:
+            self.cand = None
+        elif live[best] - live[self.cur] >= self.margin:
+            self.cur, self.cand = best, None
+        elif self.cand != best:
+            self.cand, self.cand_t = best, now
+        elif now - self.cand_t >= self.hold:
+            self.cur, self.cand = best, None
+        return self.cur
+
+    def status(self, now):
+        c = self.pick(now)
+        if c is None:
+            return None
+        return {"u": unit_name(c), "r": round(self.r[c][0])}

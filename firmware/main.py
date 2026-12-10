@@ -1,6 +1,7 @@
 # 복도 전파 감지기 (Raspberry Pi Pico 2 WH + Grove Shield, MicroPython)
 # LED 줄(Grove RGB LED Stick 등): D16, 광대역 전파 센서(선택): A0
-# 확인 화면: 감지기 와이파이에 붙어 http://192.168.4.1
+# 확인 화면: 들고 다니는 감지기의 와이파이 SCOUT-T에 붙어 http://192.168.4.1
+# (고정 감지기는 켠 뒤 5분, BOOTSEL 단추를 2초 누른 뒤 5분 동안만 와이파이 SCOUT를 켠다)
 
 import asyncio
 import json
@@ -12,8 +13,9 @@ import network
 from machine import ADC, Pin, WDT
 
 import config
-from detect import (History, Hunt, Peers, RfWatch, Tracker, WifiTracker, alive_blink,
-                    expand_frame, hunt_frame, led_frame, limit_current, share_parse, unit_code)
+from detect import (History, Hunt, Near, Peers, RfWatch, Tracker, WifiTracker, alive_blink,
+                    expand_frame, hunt_frame, led_frame, limit_current, share_parse, share_sender,
+                    unit_code)
 
 SETTINGS = "settings.json"
 
@@ -37,8 +39,19 @@ rf = RfWatch(delta=config.RF_DELTA)
 hist = History(hours=config.HISTORY_HOURS)
 hunt = Hunt(secs=config.HUNT_SECS)
 SHARE = getattr(config, "SHARE", True)
-peers = Peers(own=unit_code(config.GRADE, config.CLASSES))
-state = {"scan_done": False, "wok": None, "hmode": False}
+HUB = getattr(config, "ROLE", "fixed") == "hub"
+UNIT = "들고 다니는 감지기" if HUB else config.UNIT
+# 고정 감지기는 점검 창 동안만 와이파이를 켠다(AP_ALWAYS면 늘 켬).
+WINDOWED = not HUB and not getattr(config, "AP_ALWAYS", False)
+AP_WINDOW = getattr(config, "AP_WINDOW", 300)
+peers = Peers(own=0 if HUB else unit_code(config.GRADE, config.CLASSES))
+near = Near()
+state = {"scan_done": False, "wok": None, "hmode": False, "ap": None, "ap_on": False, "ap_until": 0, "bs": 0}
+try:
+    import rp2
+    bootsel = rp2.bootsel_button
+except Exception:
+    bootsel = None
 
 
 def log_error(where, e):
@@ -103,6 +116,10 @@ def ble_irq(event, data):
         if e is not None:   # 이웃 감지기의 현황. 감지 대상에서는 뺀다.
             if SHARE:
                 peers.heard(time.time(), e)
+            if HUB:
+                c = share_sender(e)
+                if c:
+                    near.heard(time.time(), c, rssi)
             return
         tr.seen(time.time(), atype, a, rssi, adv)
         if a == hunt.addr and not hunt.wifi:
@@ -119,7 +136,9 @@ def start_scan():
         # 정밀 탐색 중에는 고른 기기의 신호를 놓치지 않게 훨씬 자주 듣는다.
         ble.gap_scan(0, config.HUNT_INTERVAL_MS * 1000, config.HUNT_WINDOW_MS * 1000, False)
     else:
-        ble.gap_scan(0, config.BLE_INTERVAL_MS * 1000, config.BLE_WINDOW_MS * 1000, config.BLE_ACTIVE)
+        # 와이파이가 꺼져 있으면 안테나가 비므로 더 오래 듣는다.
+        win = config.BLE_WINDOW_MS if state["ap_on"] else getattr(config, "BLE_WINDOW_MS_NOAP", 100)
+        ble.gap_scan(0, config.BLE_INTERVAL_MS * 1000, win * 1000, config.BLE_ACTIVE)
 
 
 # ---------- 확인용 와이파이 ----------
@@ -147,14 +166,70 @@ def start_ap():
         state["own"] = bytes(ap.config("mac"))
     except Exception:
         pass
-    print("와이파이 주소:", ap.ifconfig()[0])
+    state["ap"] = ap
+    state["ap_on"] = True
+    print("와이파이 켬:", config.AP_SSID, ap.ifconfig()[0])
     return ap
+
+
+def stop_ap():
+    try:
+        state["ap"].active(False)
+    except Exception as e:
+        log_error("와이파이 끄기", e)
+    state["ap_on"] = False
+    print("와이파이 끔 (BOOTSEL 단추를 2초 누르면 다시 켭니다)")
+
+
+def ap_left(now):
+    """점검 창이 닫힐 때까지 남은 초. 창을 쓰지 않으면 None."""
+    if not WINDOWED or not state["ap_on"]:
+        return None
+    return max(0, max(state["ap_until"], state.get("last_req", -999) + 60) - now)
+
+
+def ap_manage(now):
+    """고정 감지기: 점검 창이 열려 있으면 와이파이를 켜고, 닫히면 끈다."""
+    if not WINDOWED:
+        return
+    keep = (now < state["ap_until"] or now - state.get("last_req", -999) < 60
+            or tr.learning_left(now) > 0)
+    if keep == state["ap_on"]:
+        return
+    if keep:
+        start_ap()
+    else:
+        stop_ap()
+    # 와이파이를 켜고 끌 때 블루투스 듣는 시간을 바꿔 다시 시작한다.
+    try:
+        ble.gap_scan(None)
+    except Exception:
+        pass
+    state["scan_done"] = True
+
+
+def check_bootsel(now):
+    """BOOTSEL 단추를 2초(0.1초 × 20번) 누르고 있으면 점검 창을 다시 연다."""
+    if not WINDOWED or bootsel is None:
+        return
+    try:
+        down = bootsel()
+    except Exception:
+        return
+    state["bs"] = state["bs"] + 1 if down else 0
+    if state["bs"] == 20:
+        state["ap_until"] = now + AP_WINDOW
+        print("BOOTSEL: 와이파이를 %d분 동안 켭니다" % (AP_WINDOW // 60))
 
 
 def status_json():
     now = time.time()
     return json.dumps({
-        "unit": config.UNIT,
+        "unit": UNIT,
+        "role": "hub" if HUB else "fixed",
+        "ssid": config.AP_SSID,
+        "near": near.status(now) if HUB else None,
+        "apleft": ap_left(now),
         "alerts": alert_total(now),
         "counts": counts(now),
         "wok": state["wok"],
@@ -173,7 +248,7 @@ def status_json():
 def history_json():
     now = time.time()
     d = hist.dump(now)
-    d["unit"] = config.UNIT
+    d["unit"] = UNIT
     d["counts"] = counts(now)
     return json.dumps(d)
 
@@ -352,6 +427,8 @@ async def indicator():
             now = time.time()
             if wdt:
                 wdt.feed()
+            check_bootsel(now)
+            ap_manage(now)
             if state["scan_done"]:
                 start_scan()
             learn = tr.learning_left(now) > 0
@@ -360,7 +437,9 @@ async def indicator():
                 save_settings()
             n_hot, n_bt, n_rf = counts(now)
             # 표시는 항상 10칸으로 만들고, LED 개수에 맞게 늘린다(60개면 한 칸이 LED 6개).
-            frame = led_frame(n_hot, n_bt, n_rf, tick, learn, 10, config.LED_BRIGHT)
+            # 고정 감지기의 와이파이가 켜져 있는 동안(점검 창)은 초록이 짧게 두 번 깜박인다.
+            dbl = WINDOWED and state["ap_on"]
+            frame = led_frame(n_hot, n_bt, n_rf, tick, learn, 10, config.LED_BRIGHT, dbl)
             hmode = hunt.active(now)
             if hmode != state["hmode"]:
                 # 정밀 탐색을 시작하거나 끝낼 때 블루투스 듣는 주기를 바꿔 다시 시작한다.
@@ -382,17 +461,19 @@ async def indicator():
                 leds.write()
                 shown = frame
             # LED 하나: 정상은 5초마다 0.5초 켜짐, 감지는 계속 켜짐, 기준 측정 중은 빠르게 깜박임
-            one = (tick % 2) if learn else 1 if (n_hot + n_bt + n_rf) else (1 if alive_blink(tick) else 0)
+            one = (tick % 2) if learn else 1 if (n_hot + n_bt + n_rf) else (1 if alive_blink(tick, dbl) else 0)
             if hmode:   # 정밀 탐색: 신호가 셀수록 빠르게 깜박인다
                 one = 1 if tick % (12 - hunt.bars(ms)) == 0 else 0
             if not STICK:
                 led_one.value(one)
             if led_board is not None:
                 led_board.value(one)
-            if SHARE and tick % 20 == 0:
-                # 2초마다 내 현황과 들은 소식을 블루투스로 알린다(연결은 받지 않음).
+            if SHARE and not HUB and tick % 10 == 0:
+                # 1초마다 내 현황과 들은 소식을 바꿔 블루투스로 알린다(연결은 받지 않음).
+                # 와이파이가 꺼져 있으면 0.1초 간격으로 자주 알려 지나가는 허브가 바로 듣게 한다.
+                us = 500000 if state["ap_on"] else getattr(config, "SHARE_ADV_MS", 100) * 1000
                 try:
-                    ble.gap_advertise(500000, adv_data=peers.pack(now, n_hot, n_bt), connectable=False)
+                    ble.gap_advertise(us, adv_data=peers.pack(now, n_hot, n_bt), connectable=False)
                 except Exception as e:
                     log_error("이웃 나눔", e)
             if tick % 50 == 0:
@@ -406,6 +487,7 @@ async def indicator():
 
 async def main():
     load_settings()
+    state["ap_until"] = time.time() + AP_WINDOW
     start_ap()                      # 와이파이를 먼저 세운 뒤에 블루투스를 켠다
     await asyncio.start_server(handle, "0.0.0.0", 80)
     await asyncio.sleep(2)
@@ -417,9 +499,11 @@ async def main():
         asyncio.create_task(wifi_watch())
     if config.RF_SENSOR:
         asyncio.create_task(rf_watch())
-    print("감지기", config.UNIT, "시작")
+    print("감지기", UNIT, "시작")
     print("와이파이 이름:", config.AP_SSID, " 암호:", config.AP_PASSWORD or "(없음)")
     print("휴대전화로 위 와이파이에 붙은 뒤 → http://192.168.4.1")
+    if WINDOWED:
+        print("이 와이파이는 %d분 뒤 꺼집니다. 다시 켜려면 BOOTSEL 단추를 2초 누릅니다." % (AP_WINDOW // 60))
     await indicator()
 
 
