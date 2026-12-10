@@ -12,7 +12,7 @@ import network
 from machine import ADC, Pin, WDT
 
 import config
-from detect import (History, Hunt, RfWatch, Tracker, WifiTracker,
+from detect import (History, Hunt, RfWatch, Tracker, WifiTracker, alive_blink,
                     expand_frame, hunt_frame, led_frame, limit_current)
 
 SETTINGS = "settings.json"
@@ -372,8 +372,8 @@ async def indicator():
                     leds[i] = full[i]
                 leds.write()
                 shown = frame
-            # LED 하나: 정상은 3초마다 짧게, 감지는 계속 켜짐, 기준 측정 중은 빠르게 깜박임
-            one = (tick % 2) if learn else 1 if (n_hot + n_bt + n_rf) else (1 if tick % 30 == 0 else 0)
+            # LED 하나: 정상은 5초마다 0.5초 켜짐, 감지는 계속 켜짐, 기준 측정 중은 빠르게 깜박임
+            one = (tick % 2) if learn else 1 if (n_hot + n_bt + n_rf) else (1 if alive_blink(tick) else 0)
             if hmode:   # 정밀 탐색: 신호가 셀수록 빠르게 깜박인다
                 one = 1 if tick % (12 - hunt.bars(ms)) == 0 else 0
             if not STICK:

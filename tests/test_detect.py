@@ -117,8 +117,12 @@ class LedTest(unittest.TestCase):
     G, R, B, Y, W, O = (0, 40, 0), (40, 0, 0), (0, 0, 40), (40, 25, 0), (40, 40, 40), (0, 0, 0)
 
     def test_idle_green(self):
+        # 감지가 없으면 5초(tick 50)마다 0.5초 첫 칸이 초록
         self.assertEqual(led_frame(0, 0, 0, 0), [self.G] + [self.O] * 9)
-        self.assertEqual(led_frame(0, 0, 0, 5), [self.G] + [self.O] * 9)
+        self.assertEqual(led_frame(0, 0, 0, 4), [self.G] + [self.O] * 9)
+        self.assertEqual(led_frame(0, 0, 0, 5), [self.O] * 10)
+        self.assertEqual(led_frame(0, 0, 0, 49), [self.O] * 10)
+        self.assertEqual(led_frame(0, 0, 0, 50), [self.G] + [self.O] * 9)
 
     def test_counts_and_colors(self):
         f = led_frame(3, 3, 0, 7)

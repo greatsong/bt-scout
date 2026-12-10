@@ -315,12 +315,17 @@ class RfWatch:
 LED_OFF = (0, 0, 0)
 
 
+def alive_blink(tick):
+    """켜져 있다는 표시: 5초(tick 50)마다 0.5초 켠다."""
+    return tick % 50 < 5
+
+
 def led_frame(n_hot, n_bt, n_rf, tick, learning=False, n=10, bright=40):
     """LED 10개에 켤 색을 정한다. tick은 0.1초마다 1씩 느는 수.
 
     빨강 = 와이파이(핫스팟, 기기 간 직접 연결),
     파랑 = 블루투스 기기, 흰색 = 광대역 전파 급증.
-    감지가 없으면 첫 칸이 초록으로 켜져 있다.
+    감지가 없으면 첫 칸이 5초마다 0.5초 초록으로 깜박인다(켜져 있다는 표시).
     """
     b = bright
     green = (0, b, 0)
@@ -330,7 +335,7 @@ def led_frame(n_hot, n_bt, n_rf, tick, learning=False, n=10, bright=40):
     present = [[c, k] for c, k in kinds if k > 0]
     frame = []
     if not present:
-        frame = [green] + [LED_OFF] * (n - 1)
+        frame = [green if alive_blink(tick) else LED_OFF] + [LED_OFF] * (n - 1)
     else:
         # 칸이 모자라도 잡힌 종류마다 최소 한 칸은 보이게 한다.
         take = [1] * len(present)
