@@ -14,7 +14,7 @@ from machine import ADC, Pin, WDT
 
 import config
 from detect import (History, Hunt, Near, Peers, RfWatch, Tracker, WifiTracker, alive_blink,
-                    expand_frame, hub_frame, hunt_frame, led_frame, limit_current, share_parse, share_sender,
+                    expand_frame, hub_frame, hunt_frame, keep_pulse, led_frame, limit_current, share_parse, share_sender,
                     unit_code)
 
 SETTINGS = "settings.json"
@@ -112,6 +112,11 @@ UNIT = "들고 다니는 감지기" if HUB else config.UNIT
 # 고정 감지기는 점검 창 동안만 와이파이를 켠다(AP_ALWAYS면 늘 켬).
 WINDOWED = not HUB and not getattr(config, "AP_ALWAYS", False)
 AP_WINDOW = getattr(config, "AP_WINDOW", 300)
+# 보조배터리 꺼짐 막기(예전 config.py에는 이 값들이 없을 수 있다)
+KEEP_AWAKE = getattr(config, "KEEP_AWAKE", True)
+KEEP_EVERY = getattr(config, "KEEP_EVERY", 10)
+KEEP_SECS = getattr(config, "KEEP_SECS", 0.5)
+KEEP_MA = getattr(config, "KEEP_MA", 150)
 peers = Peers(own=0 if HUB else unit_code(config.GRADE, config.CLASSES))
 near = Near()
 state = {"scan_done": False, "wok": None, "hmode": False, "ap": None, "ap_on": False, "ap_until": 0, "bs": 0}
@@ -446,7 +451,8 @@ async def wifi_watch():
         if hunting:
             # 블루투스 기기를 찾는 동안에는 훑지 않는다. 핫스팟을 찾는 동안에는 쉬지 않고 훑는다.
             gap = 3 if hunt.wifi else 99999
-        if now - last >= gap:
+        # 번쩍이는 중에는 훑지 않는다(훑는 2~3초 동안 하얗게 켜진 채 멈추지 않게).
+        if now - last >= gap and not state.get("pulse"):
             last = now
             try:
                 found = sta.scan()
@@ -526,8 +532,14 @@ async def indicator():
             if hmode:
                 ms = time.ticks_ms()
                 frame = hunt_frame(hunt.bars(ms), tick, hunt.lost(ms), 10, config.LED_BRIGHT)
+            # 보조배터리가 저절로 꺼지지 않게 잠깐씩 LED 전체를 켠다.
+            max_ma = config.LED_MAX_MA
+            state["pulse"] = STICK and KEEP_AWAKE and keep_pulse(tick, KEEP_EVERY, KEEP_SECS)
+            if state["pulse"]:
+                frame = [(255, 255, 255)] * 10
+                max_ma = min(max_ma, KEEP_MA)
             if STICK and frame != shown:
-                full = limit_current(expand_frame(frame, config.LED_COUNT), config.LED_MAX_MA)
+                full = limit_current(expand_frame(frame, config.LED_COUNT), max_ma)
                 for i in range(config.LED_COUNT):
                     leds[i] = full[i]
                 leds.write()

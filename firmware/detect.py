@@ -434,6 +434,12 @@ def limit_current(frame, max_ma, ma_per_channel=16):
     return [(int(r * k), int(g * k), int(b * k)) for r, g, b in frame]
 
 
+def keep_pulse(tick, every, secs):
+    """보조배터리가 꺼지지 않게 LED를 번쩍일 차례면 True. tick은 0.1초마다 1씩 느는 수."""
+    period = max(10, int(every * 10))
+    return tick % period >= period - max(1, int(secs * 10))
+
+
 # ---------- 정밀 탐색: 고른 기기 하나의 신호 세기를 빠르게 따라간다 ----------
 class Hunt:
     """감지기를 손에 들고 다니며 신호가 나오는 곳을 좁혀 갈 때 쓴다.

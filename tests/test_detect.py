@@ -3,7 +3,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "firmware"))
-from detect import History, Hunt, Near, hub_frame, hub_level, Peers, alive_blink, share_sender, hunt_frame, RfWatch, expand_frame, limit_current, Tracker, WifiTracker, is_fixed, led_frame, parse, share_pack, share_parse, unit_code, unit_name  # noqa: E402
+from detect import History, Hunt, Near, hub_frame, hub_level, Peers, alive_blink, share_sender, hunt_frame, RfWatch, expand_frame, limit_current, Tracker, WifiTracker, is_fixed, keep_pulse, led_frame, parse, share_pack, share_parse, unit_code, unit_name  # noqa: E402
 
 IPHONE = bytes([2, 1, 0x1A, 7, 0xFF, 0x4C, 0x00, 0x10, 0x03, 1, 2, 3])
 AIRPODS = bytes([6, 0xFF, 0x4C, 0x00, 0x07, 0x01, 0x00])
@@ -331,6 +331,17 @@ class HuntTest(unittest.TestCase):
         lost = hunt_frame(0, 0, True, 10, 40)
         self.assertEqual(sum(1 for c in lost if c != (0, 0, 0)), 1)
         self.assertEqual(sum(1 for c in hunt_frame(0, 3, True, 10, 40) if c != (0, 0, 0)), 0)
+
+
+class KeepAwakeTest(unittest.TestCase):
+    def test_pulse(self):
+        on = [t for t in range(200) if keep_pulse(t, 10, 0.5)]
+        self.assertEqual(on, list(range(95, 100)) + list(range(195, 200)))   # 10초마다 0.5초
+
+    def test_current(self):
+        f = limit_current([(255, 255, 255)] * 10, 150)
+        ma = sum(sum(c) for c in f) * 16 / 255
+        self.assertTrue(140 < ma <= 150)
 
 
 if __name__ == "__main__":
