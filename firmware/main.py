@@ -32,7 +32,7 @@ except Exception:
     led_board = None
 
 tr = Tracker(rssi_min=config.RSSI_MIN, persist=config.PERSIST, hold=config.HOLD)
-wt = WifiTracker(rssi_min=config.WIFI_RSSI_MIN, skip_prefix=config.AP_SSID)
+wt = WifiTracker(rssi_min=config.WIFI_RSSI_MIN, skip_prefix=getattr(config, "AP_NAME", "SCOUT"))
 rf = RfWatch(delta=config.RF_DELTA)
 hist = History(hours=config.HISTORY_HOURS)
 hunt = Hunt(secs=config.HUNT_SECS)
@@ -402,7 +402,9 @@ async def main():
         asyncio.create_task(wifi_watch())
     if config.RF_SENSOR:
         asyncio.create_task(rf_watch())
-    print("감지기", config.UNIT, "시작. 와이파이", config.AP_SSID, "→ http://192.168.4.1")
+    print("감지기", config.UNIT, "시작")
+    print("와이파이 이름:", config.AP_SSID, " 암호:", config.AP_PASSWORD or "(없음)")
+    print("휴대전화로 위 와이파이에 붙은 뒤 → http://192.168.4.1")
     await indicator()
 
 
