@@ -532,3 +532,89 @@ def hunt_frame(bars, tick, lost=False, n=10, bright=40):
     if lost or bars <= 0:
         return [y if tick % 6 < 3 else LED_OFF] + [LED_OFF] * (n - 1)
     return [y] * min(n, bars) + [LED_OFF] * (n - min(n, bars))
+
+
+# ---------- 이웃 나눔: 감지기끼리 블루투스 광고로 현황(대수)을 주고받는다 ----------
+# 감지기 하나에만 붙어 있어도 건물 전체의 최신 대수를 볼 수 있게 한다.
+# 광고 자료 = 제조사 자료(0xFF) + 시험용 회사 번호 0xFFFF + 'SC' + 감지기마다 4바이트
+SHARE_MAGIC = b"\xff\xff\xffSC"
+SHARE_MAX = 5            # 광고 한 번에 담는 감지기 수(31바이트 한도)
+
+
+def unit_code(grade, classes):
+    """1학년 "1,2"반 → 0x11. 두 반 묶음 꼴이 아니면 0(나누지 않음)."""
+    try:
+        a, b = [int(x) for x in classes.split(",")]
+    except Exception:
+        return 0
+    if b != a + 1 or a % 2 == 0 or not (1 <= grade <= 15) or not (1 <= a <= 29):
+        return 0
+    return (grade << 4) | ((a + 1) // 2)
+
+
+def unit_name(code):
+    p = code & 15
+    return "%d학년 %d,%d반" % (code >> 4, 2 * p - 1, 2 * p)
+
+
+def share_pack(entries):
+    """[(코드, 와이파이 수, 블루투스 수, 지난 초)] → 광고 자료"""
+    md = bytearray(b"\xff\xffSC")
+    for code, hot, bt, age in entries[:SHARE_MAX]:
+        md += bytes((code, min(hot, 255), min(bt, 255), min(age // 4, 255)))
+    return bytes(b"\x02\x01\x06" + bytes((len(md) + 1, 0xFF)) + md)
+
+
+def share_parse(adv):
+    """감지기의 광고이면 [(코드, 와이파이 수, 블루투스 수, 지난 초)], 아니면 None"""
+    i = adv.find(SHARE_MAGIC)
+    if i < 1:
+        return None
+    end = min(len(adv), i + adv[i - 1])
+    out = []
+    j = i + len(SHARE_MAGIC)
+    while j + 4 <= end:
+        out.append((adv[j], adv[j + 1], adv[j + 2], adv[j + 3] * 4))
+        j += 4
+    return out
+
+
+class Peers:
+    """이웃 감지기에게서 들은 현황. 들은 것을 다시 전해(중계) 멀리 있는 감지기까지 닿게 한다."""
+
+    def __init__(self, own=0, keep=600):
+        self.own = own      # 이 감지기의 코드(0이면 자기 것은 알리지 않음)
+        self.keep = keep    # 이보다 오래된 소식은 버린다(초)
+        self.d = {}         # 코드 → [와이파이 수, 블루투스 수, 그 값이 만들어진 시각]
+        self.turn = 0
+
+    def heard(self, now, entries):
+        for code, hot, bt, age in entries:
+            if code == 0 or code == self.own:
+                continue
+            t = now - age
+            d = self.d.get(code)
+            if d is None or t > d[2]:
+                self.d[code] = [hot, bt, t]
+
+    def _drop_old(self, now):
+        for c in [c for c, d in self.d.items() if now - d[2] > self.keep]:
+            del self.d[c]
+
+    def pack(self, now, hot, bt):
+        """내 현황 + 들은 것 중 몇 개(차례로 돌아가며)"""
+        self._drop_old(now)
+        codes = sorted(self.d)
+        room = SHARE_MAX - (1 if self.own else 0)
+        pick = []
+        if codes:
+            k = self.turn % len(codes)
+            pick = (codes[k:] + codes[:k])[:room]
+            self.turn += room
+        ent = [(self.own, hot, bt, 0)] if self.own else []
+        ent += [(c, self.d[c][0], self.d[c][1], now - self.d[c][2]) for c in pick]
+        return share_pack(ent)
+
+    def status(self, now):
+        self._drop_old(now)
+        return [{"u": unit_name(c), "c": [d[0], d[1], 0], "age": now - d[2]} for c, d in sorted(self.d.items())]

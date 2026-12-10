@@ -12,8 +12,8 @@ import network
 from machine import ADC, Pin, WDT
 
 import config
-from detect import (History, Hunt, RfWatch, Tracker, WifiTracker, alive_blink,
-                    expand_frame, hunt_frame, led_frame, limit_current)
+from detect import (History, Hunt, Peers, RfWatch, Tracker, WifiTracker, alive_blink,
+                    expand_frame, hunt_frame, led_frame, limit_current, share_parse, unit_code)
 
 SETTINGS = "settings.json"
 
@@ -36,6 +36,8 @@ wt = WifiTracker(rssi_min=config.WIFI_RSSI_MIN, skip_prefix=getattr(config, "AP_
 rf = RfWatch(delta=config.RF_DELTA)
 hist = History(hours=config.HISTORY_HOURS)
 hunt = Hunt(secs=config.HUNT_SECS)
+SHARE = getattr(config, "SHARE", True)
+peers = Peers(own=unit_code(config.GRADE, config.CLASSES))
 state = {"scan_done": False, "wok": None, "hmode": False}
 
 
@@ -96,7 +98,13 @@ def ble_irq(event, data):
     if event == 5:  # 광고 수신
         atype, addr, adv_type, rssi, adv = data
         a = bytes(addr)
-        tr.seen(time.time(), atype, a, rssi, bytes(adv))
+        adv = bytes(adv)
+        e = share_parse(adv)
+        if e is not None:   # 이웃 감지기의 현황. 감지 대상에서는 뺀다.
+            if SHARE:
+                peers.heard(time.time(), e)
+            return
+        tr.seen(time.time(), atype, a, rssi, adv)
         if a == hunt.addr and not hunt.wifi:
             hunt.feed(time.ticks_ms(), rssi)
     elif event == 6:  # 스캔 종료
@@ -158,6 +166,7 @@ def status_json():
         "hunt": hunt.active(now),
         "total": len(tr.devs),
         "devs": tr.snapshot(now, 30),
+        "peers": peers.status(now) if SHARE else [],
     })
 
 
@@ -380,6 +389,12 @@ async def indicator():
                 led_one.value(one)
             if led_board is not None:
                 led_board.value(one)
+            if SHARE and tick % 20 == 0:
+                # 2초마다 내 현황과 들은 소식을 블루투스로 알린다(연결은 받지 않음).
+                try:
+                    ble.gap_advertise(500000, adv_data=peers.pack(now, n_hot, n_bt), connectable=False)
+                except Exception as e:
+                    log_error("이웃 나눔", e)
             if tick % 50 == 0:
                 tr.sweep(now)
                 record(now)

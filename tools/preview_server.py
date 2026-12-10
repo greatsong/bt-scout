@@ -11,7 +11,7 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "firmware")
 sys.path.insert(0, ROOT)
 import math  # noqa: E402
-from detect import History, Hunt, RfWatch, Tracker, WifiTracker  # noqa: E402
+from detect import History, Hunt, Peers, RfWatch, Tracker, WifiTracker, share_pack, share_parse, unit_code  # noqa: E402
 
 UNIT = os.environ.get('UNIT', '1학년 1,2반')
 QUIET = os.environ.get('QUIET') == '1'   # 1이면 가까운 가상 기기가 없는 조용한 감지기
@@ -29,6 +29,7 @@ tr = Tracker()
 wt = WifiTracker()
 rf = RfWatch()
 hunt = Hunt()
+peers = Peers(own=unit_code(1, "1,2"))
 WIFI = [(b'AndroidAP_7731', bytes([0x7A, 1, 2, 3, 4, 5]), 6, -55, 3, 0),
         (b'DIRECT-xy-Tab', bytes([0x12, 1, 2, 3, 4, 6]), 1, -62, 3, 0),
         (b'school-ap', bytes([0x00, 1, 2, 3, 4, 7]), 11, -85, 3, 0),
@@ -56,6 +57,8 @@ def feed():
         for a, kind, name, rssi in tr.alerts(now):
             hist.note(now, a, 'bt', (kind or '종류 모름') + (' · ' + name if name else ''), rssi)
     rf.update(now, -48 + (22 if now % 20 < 2 else now % 3))
+    # 이웃 감지기가 보낸 것처럼 만든 광고(3,4반 2대, 5,6반 1대, 2학년 1,2반 0대)
+    peers.heard(now, share_parse(share_pack([(0x12, 0, 2, 8), (0x13, 1, 0, 20), (0x21, 0, 0, 44)])))
     return now
 
 
@@ -102,7 +105,7 @@ class H(BaseHTTPRequestHandler):
                 "unit": UNIT, "alerts": tr.alert_count(now) + wt.alert_count(now), "wok": True,
                 "rf": rf.status(now), "wifi": wt.snapshot(now),
                 "th": tr.rssi_min, "counts": [wt.alert_count(now), tr.alert_count(now), 0], "base": len(tr.base) + len(wt.base),
-                "learn": tr.learning_left(now), "hunt": hunt.active(now), "total": len(tr.devs), "devs": tr.snapshot(now),
+                "learn": tr.learning_left(now), "hunt": hunt.active(now), "total": len(tr.devs), "devs": tr.snapshot(now), "peers": peers.status(now),
             }).encode()
             ctype = "application/json"
         else:

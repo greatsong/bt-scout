@@ -3,7 +3,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "firmware"))
-from detect import History, Hunt, hunt_frame, RfWatch, expand_frame, limit_current, Tracker, WifiTracker, is_fixed, led_frame, parse  # noqa: E402
+from detect import History, Hunt, Peers, hunt_frame, RfWatch, expand_frame, limit_current, Tracker, WifiTracker, is_fixed, led_frame, parse, share_pack, share_parse, unit_code, unit_name  # noqa: E402
 
 IPHONE = bytes([2, 1, 0x1A, 7, 0xFF, 0x4C, 0x00, 0x10, 0x03, 1, 2, 3])
 AIRPODS = bytes([6, 0xFF, 0x4C, 0x00, 0x07, 0x01, 0x00])
@@ -198,6 +198,45 @@ class LedSizeTest(unittest.TestCase):
         self.assertGreater(ma, 200)
         dim = [(0, 0, 40)] * 10
         self.assertEqual(limit_current(dim, 250), dim)
+
+
+class ShareTest(unittest.TestCase):
+    def test_unit_code(self):
+        self.assertEqual(unit_code(1, "1,2"), 0x11)
+        self.assertEqual(unit_code(2, "7,8"), 0x24)
+        self.assertEqual(unit_name(0x24), "2학년 7,8반")
+        self.assertEqual(unit_code(1, "2,3"), 0)      # 두 반 묶음 꼴이 아니면 나누지 않음
+        self.assertEqual(unit_code(1, "1"), 0)
+
+    def test_pack_parse_fits_31_bytes(self):
+        adv = share_pack([(0x11, 2, 3, 0), (0x12, 0, 1, 8), (0x13, 300, 0, 2000), (0x14, 0, 0, 4), (0x21, 1, 1, 4), (0x22, 9, 9, 9)])
+        self.assertLessEqual(len(adv), 31)
+        e = share_parse(adv)
+        self.assertEqual(len(e), 5)
+        self.assertEqual(e[0], (0x11, 2, 3, 0))
+        self.assertEqual(e[2], (0x13, 255, 0, 1020))   # 큰 값은 한도에서 자름
+        self.assertIsNone(share_parse(IPHONE))
+        self.assertIsNone(share_parse(b""))
+
+    def test_peers_relay_and_freshness(self):
+        a, b = Peers(own=0x11), Peers(own=0x12)
+        b.heard(100, share_parse(a.pack(100, 1, 4)))            # 1,2반 → 3,4반
+        self.assertEqual(b.status(100), [{"u": "1학년 1,2반", "c": [1, 4, 0], "age": 0}])
+        c = Peers(own=0x13)
+        c.heard(110, share_parse(b.pack(108, 0, 0)))            # 3,4반이 1,2반 소식을 5,6반에 전함
+        names = [x["u"] for x in c.status(110)]
+        self.assertEqual(names, ["1학년 1,2반", "1학년 3,4반"])
+        c.heard(111, [(0x11, 9, 9, 60)])                         # 더 오래된 소식은 무시
+        self.assertEqual(c.status(111)[0]["c"], [1, 4, 0])
+        c.heard(111, share_parse(c.pack(111, 0, 0)))             # 자기 소식은 담지 않음
+        self.assertNotIn("1학년 5,6반", [x["u"] for x in c.status(111)])
+        self.assertEqual(c.status(800), [])                      # 10분 지나면 버림
+
+    def test_ordinary_adverts_are_not_shares(self):
+        # main.py는 share_parse가 None이 아닌 광고(다른 감지기)를 감지 대상에서 뺀다.
+        for adv in (IPHONE, AIRPODS, BUDS, SAMSUNG):
+            self.assertIsNone(share_parse(adv))
+        self.assertIsNotNone(share_parse(share_pack([(0x11, 0, 0, 0)])))
 
 
 class HuntTest(unittest.TestCase):
