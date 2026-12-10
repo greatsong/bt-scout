@@ -361,6 +361,7 @@ AP_CHANNEL = 1           # 7장의 표를 보고 1, 6, 11 중 하나</pre>
 <tr><th>증상</th><th>해 볼 것</th></tr>
 <tr><td>피코를 꽂아도 컴퓨터에 아무 반응이 없다</td><td>케이블을 데이터 겸용으로 바꿉니다. BOOTSEL 단추를 누른 채 다시 꽂습니다.</td></tr>
 <tr><td>Thonny에 <code>ImportError: bluetooth</code></td><td>다른 종류의 uf2를 넣었습니다. "Pico 2 W"용으로 5-1을 다시 합니다.</td></tr>
+<tr><td>LED가 밝기를 낮춰도 아주 밝거나 색이 엉킨다</td><td>Thonny 창에 <code>LED 신호: PIO</code>가 찍히는지 봅니다. <code>neopixel</code>로 찍히면 새 <code>main.py</code>와 <code>config.py</code>(<code>LED_DRIVER = "pio"</code>)를 다시 올립니다. 피코 2 W에서 neopixel 신호 시간이 어긋나는 문제 때문입니다.</td></tr>
 <tr><td>LED가 전혀 안 켜진다</td><td>D16에 꽂혔는지 확인합니다. 어두워서 안 보이면 <code>config.py</code>의 <code>LED_BRIGHT</code>를 80으로 올립니다.</td></tr>
 <tr><td>와이파이에 붙을 때 암호가 틀리다고 나온다</td><td>Thonny 창의 <code>암호:</code> 줄과 같은지 봅니다. 같으면 휴대전화에서 그 와이파이를 <b>저장 안 함(삭제)</b>한 뒤 다시 붙습니다.</td></tr>
 <tr><td>와이파이 <code>SCOUT</code>가 안 보인다</td><td>전원을 넣고 10초 기다립니다. 암호가 8자보다 짧으면 뜨지 않습니다. 8+1의 교실 앞 감지기는 켠 뒤 5분이 지나면 꺼지므로 BOOTSEL 단추를 2초 누릅니다.</td></tr>

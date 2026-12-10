@@ -19,13 +19,81 @@ from detect import (History, Hunt, Near, Peers, RfWatch, Tracker, WifiTracker, a
 
 SETTINGS = "settings.json"
 
+# ---------- LED 줄 신호 ----------
+# 피코 2 W(RP2350)에서는 neopixel 모듈이 CPU로 만드는 신호의 시간이 어긋나, LED가 색과 밝기를
+# 잘못 읽고 아주 밝게 켜지는 문제가 알려져 있다. 그래서 PIO(정해진 시간에 신호를 내보내는
+# 하드웨어)로 보낸다. 1비트를 10단계로 나눠: 1은 높음 7단계, 0은 높음 2단계.
+try:
+    import array
+    import rp2 as _rp2
+
+    @_rp2.asm_pio(sideset_init=_rp2.PIO.OUT_LOW, out_shiftdir=_rp2.PIO.SHIFT_LEFT,
+                  autopull=True, pull_thresh=24)
+    def _ws2812():
+        wrap_target()
+        label("bitloop")
+        out(x, 1).side(0)[2]
+        jmp(not_x, "do_zero").side(1)[1]
+        jmp("bitloop").side(1)[4]
+        label("do_zero")
+        nop().side(0)[4]
+        wrap()
+except Exception:
+    _ws2812 = None
+
+
+class PioStrip:
+    """neopixel.NeoPixel과 같은 쓰임새(leds[i] = (r, g, b), leds.write())."""
+
+    def __init__(self, pin, n, khz=800, order="GRB"):
+        self.n = n
+        self.rgb = order == "RGB"
+        self.buf = array.array("I", [0] * n)
+        self.sm = None
+        err = None
+        # 8번은 피코 2 W에만 있는 세 번째 PIO(무선 칩과 겹치지 않음). 안 되면 0번.
+        for sid in (8, 0):
+            try:
+                sm = _rp2.StateMachine(sid, _ws2812, freq=khz * 10000, sideset_base=Pin(pin))
+                sm.active(1)
+                self.sm = sm
+                break
+            except Exception as e:
+                err = e
+        if self.sm is None:
+            raise err
+
+    def __setitem__(self, i, c):
+        r, g, b = c[0], c[1], c[2]
+        self.buf[i] = (r << 16 | g << 8 | b) if self.rgb else (g << 16 | r << 8 | b)
+
+    def __getitem__(self, i):
+        return self.buf[i]
+
+    def write(self):
+        self.sm.put(self.buf, 8)
+
+
+def make_strip():
+    if getattr(config, "LED_DRIVER", "pio") == "pio" and _ws2812 is not None:
+        try:
+            s = PioStrip(config.LED_PIN, config.LED_COUNT, config.LED_KHZ, config.LED_ORDER)
+            print("LED 신호: PIO")
+            return s
+        except Exception as e:
+            print("LED 신호: PIO를 쓰지 못해 neopixel로 보냅니다 -", e)
+    # timing=1 은 800kHz, 0 은 400kHz 신호
+    s = neopixel.NeoPixel(Pin(config.LED_PIN), config.LED_COUNT,
+                          timing=1 if config.LED_KHZ >= 800 else 0)
+    if config.LED_ORDER == "RGB":
+        s.ORDER = (0, 1, 2, 3)
+    print("LED 신호: neopixel")
+    return s
+
+
 STICK = config.LED_TYPE == "stick"
 if STICK:
-    # timing=1 은 800kHz, 0 은 400kHz 신호
-    leds = neopixel.NeoPixel(Pin(config.LED_PIN), config.LED_COUNT,
-                             timing=1 if config.LED_KHZ >= 800 else 0)
-    if config.LED_ORDER == "RGB":
-        leds.ORDER = (0, 1, 2, 3)
+    leds = make_strip()
 else:
     led_one = Pin(config.LED_PIN, Pin.OUT, value=0)
 try:
