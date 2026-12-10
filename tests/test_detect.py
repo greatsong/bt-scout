@@ -3,7 +3,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "firmware"))
-from detect import History, Hunt, Near, Peers, alive_blink, share_sender, hunt_frame, RfWatch, expand_frame, limit_current, Tracker, WifiTracker, is_fixed, led_frame, parse, share_pack, share_parse, unit_code, unit_name  # noqa: E402
+from detect import History, Hunt, Near, hub_frame, hub_level, Peers, alive_blink, share_sender, hunt_frame, RfWatch, expand_frame, limit_current, Tracker, WifiTracker, is_fixed, led_frame, parse, share_pack, share_parse, unit_code, unit_name  # noqa: E402
 
 IPHONE = bytes([2, 1, 0x1A, 7, 0xFF, 0x4C, 0x00, 0x10, 0x03, 1, 2, 3])
 AIRPODS = bytes([6, 0xFF, 0x4C, 0x00, 0x07, 0x01, 0x00])
@@ -270,6 +270,29 @@ class HubTest(unittest.TestCase):
         self.assertEqual(on, [0, 1, 4, 5])
         self.assertEqual(led_frame(0, 0, 0, 4, double=True)[0], (0, 40, 0))
         self.assertEqual(led_frame(0, 0, 0, 3, double=True)[0], (0, 0, 0))
+
+
+class HubLedTest(unittest.TestCase):
+    def test_levels(self):
+        self.assertEqual([hub_level(c) for c in (0, 1, 2, 3, 4, 5, 9)], [0, 1, 2, 3, 3, 4, 4])
+
+    def test_layout_like_request(self):
+        # 빨 파 파 초 (두 칸 띄고) 주 노 파 파
+        f = hub_frame({0x11: 6, 0x12: 0, 0x13: 0, 0x14: 1, 0x21: 3, 0x22: 2, 0x23: 0, 0x24: 0}, 0, bright=10)
+        R, B, G, Y, O, X = (10, 0, 0), (0, 0, 10), (0, 10, 0), (10, 8, 0), (10, 3, 0), (0, 0, 0)
+        self.assertEqual(f, [R, B, B, G, X, X, O, Y, B, B])
+
+    def test_unknown_units_are_off_and_alive_blink(self):
+        f = hub_frame({0x12: 0}, 0, bright=10)
+        self.assertEqual(f[0], (0, 0, 0))
+        self.assertEqual(f[1], (0, 0, 10))
+        self.assertEqual(hub_frame({}, 0, bright=10)[0], (10, 10, 10))
+        self.assertEqual(hub_frame({}, 7, bright=10), [(0, 0, 0)] * 10)
+
+    def test_fresh_counts(self):
+        p = Peers(own=0)
+        p.heard(100, [(0x11, 1, 2, 0), (0x21, 0, 1, 40)])
+        self.assertEqual(p.fresh_counts(100), {0x11: 3})
 
 
 class HuntTest(unittest.TestCase):

@@ -538,6 +538,31 @@ def hunt_frame(bars, tick, lost=False, n=10, bright=40):
     return [y] * min(n, bars) + [LED_OFF] * (n - min(n, bars))
 
 
+# 들고 다니는 감지기의 LED: 교실 앞 8대의 현황을 한 칸씩. 왼쪽 4칸 1학년(1,2 3,4 5,6 7,8반),
+# 두 칸 비우고 오른쪽 4칸 2학년.
+HUB_ORDER = (0x11, 0x12, 0x13, 0x14, None, None, 0x21, 0x22, 0x23, 0x24)
+
+
+def hub_level(count, steps=(1, 2, 3, 5)):
+    """대수 → 단계 0~4 (없음, 조금 있음, 애매함, 약간 많음, 많음)"""
+    return sum(1 for s in steps if count >= s)
+
+
+def hub_frame(counts, tick, n=10, bright=10, steps=(1, 2, 3, 5)):
+    """counts: 코드 → 대수(30초 안에 소식이 온 감지기만). 소식이 없는 칸은 꺼 둔다.
+    파랑 없음, 초록 조금 있음, 노랑 애매함, 주황 약간 많음, 빨강 많음.
+    아무 소식도 없으면 첫 칸이 5초마다 흰색으로 깜박인다(켜져 있다는 표시)."""
+    b = bright
+    colors = ((0, 0, b), (0, b, 0), (b, b * 4 // 5, 0), (b, b * 3 // 10, 0), (b, 0, 0))
+    if not counts:
+        return [(b, b, b) if alive_blink(tick) else LED_OFF] + [LED_OFF] * (n - 1)
+    frame = []
+    for code in HUB_ORDER[:n]:
+        c = counts.get(code) if code else None
+        frame.append(LED_OFF if c is None else colors[hub_level(c, steps)])
+    return frame + [LED_OFF] * (n - len(frame))
+
+
 # ---------- 이웃 나눔: 감지기끼리 블루투스 광고로 현황(대수)을 주고받는다 ----------
 # 감지기 하나에만 붙어 있어도 건물 전체의 최신 대수를 볼 수 있게 한다.
 # 광고 자료 = 제조사 자료(0xFF) + 시험용 회사 번호 0xFFFF + 'SC' + 감지기마다 4바이트
@@ -622,6 +647,10 @@ class Peers:
     def status(self, now):
         self._drop_old(now)
         return [{"u": unit_name(c), "c": [d[0], d[1], 0], "age": now - d[2]} for c, d in sorted(self.d.items())]
+
+    def fresh_counts(self, now, within=30):
+        """within초 안에 소식이 온 감지기의 대수(와이파이 + 블루투스)"""
+        return {c: d[0] + d[1] for c, d in self.d.items() if now - d[2] <= within}
 
 
 def share_sender(entries):

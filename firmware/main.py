@@ -14,7 +14,7 @@ from machine import ADC, Pin, WDT
 
 import config
 from detect import (History, Hunt, Near, Peers, RfWatch, Tracker, WifiTracker, alive_blink,
-                    expand_frame, hunt_frame, led_frame, limit_current, share_parse, share_sender,
+                    expand_frame, hub_frame, hunt_frame, led_frame, limit_current, share_parse, share_sender,
                     unit_code)
 
 SETTINGS = "settings.json"
@@ -451,6 +451,10 @@ async def indicator():
                 except Exception:
                     pass
                 state["scan_done"] = True
+            if HUB and not learn:
+                # 들고 다니는 감지기: LED 칸마다 교실 앞 감지기 하나의 현황(4칸 1학년, 두 칸 띄고 4칸 2학년)
+                frame = hub_frame(peers.fresh_counts(now), tick, 10, config.LED_BRIGHT,
+                                  getattr(config, "HUB_LEVELS", (1, 2, 3, 5)))
             if hmode:
                 ms = time.ticks_ms()
                 frame = hunt_frame(hunt.bars(ms), tick, hunt.lost(ms), 10, config.LED_BRIGHT)
