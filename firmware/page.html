@@ -479,9 +479,20 @@ function show(s){
   });
   if(ch){save();if(TAB==='all')drawMap()}
 }
+// 3초 안에 답이 없으면 그만 기다린다(응답 없는 감지기에 요청이 쌓이지 않게).
+function fetchT(u,ms){
+  var c=window.AbortController?new AbortController():null,t=c?setTimeout(function(){c.abort()},ms||3000):0;
+  return fetch(u,{cache:'no-store',signal:c?c.signal:undefined}).then(function(r){clearTimeout(t);return r.json()},function(e){clearTimeout(t);throw e});
+}
+var FAIL=0,BUSY=0;
 function get(u){
-  fetch(u,{cache:'no-store'}).then(function(r){return r.json()}).then(show)
-  .catch(function(){$('err').textContent='감지기와 연결이 끊겼습니다. 와이파이가 감지기 것인지 확인하세요.';CUR=null;drawMap()});
+  if(BUSY&&u==='/s')return;BUSY=1;
+  fetchT(u).then(function(s){BUSY=0;FAIL=0;show(s)})
+  .catch(function(){BUSY=0;FAIL++;
+    // 감지기를 옮겨 붙는 몇 초 동안은 끊김 띠를 띄우지 않는다.
+    if(FAIL<3)return;
+    $('err').textContent=FAIL>=6?'감지기와 연결이 끊겼습니다. 와이파이 설정에서 SCOUT를 껐다 켜 보세요.':'감지기와 다시 연결하는 중입니다.';
+    CUR=null;drawMap()});
 }
 function getH(){
   fetch('/h',{cache:'no-store'}).then(function(r){return r.json()}).then(function(d){
@@ -536,6 +547,8 @@ function drawPick(){
 }
 function sound(){
   SND=!SND;
+  // 아이폰 무음 모드에서도 소리가 나게 한다(iOS 17 이상 사파리).
+  if(SND){try{if(navigator.audioSession)navigator.audioSession.type='playback'}catch(e){}}
   if(SND&&!AC){try{AC=new (window.AudioContext||window.webkitAudioContext)()}catch(e){SND=false}}
   if(SND&&AC&&AC.resume)AC.resume();
   $('hsnd').textContent=SND?'소리 끄기':'소리 켜기';
