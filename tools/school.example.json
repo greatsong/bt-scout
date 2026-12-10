@@ -51,7 +51,7 @@
     {
       "ROLE": "hub",
       "AP_CHANNEL": 11,
-      "LED_BRIGHT": 10
+      "LED_BRIGHT": 4
     }
   ]
 }

@@ -504,6 +504,7 @@ async def main():
     if config.RF_SENSOR:
         asyncio.create_task(rf_watch())
     print("감지기", UNIT, "시작")
+    print("LED 밝기:", config.LED_BRIGHT, "(1~255, config.py의 LED_BRIGHT)")
     print("와이파이 이름:", config.AP_SSID, " 암호:", config.AP_PASSWORD or "(없음)")
     print("휴대전화로 위 와이파이에 붙은 뒤 → http://192.168.4.1")
     if WINDOWED:
