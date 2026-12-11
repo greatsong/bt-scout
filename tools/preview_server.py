@@ -11,7 +11,8 @@ from http.server import BaseHTTPRequestHandler, HTTPServer
 ROOT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "firmware")
 sys.path.insert(0, ROOT)
 import math  # noqa: E402
-from detect import History, Hunt, Near, Peers, RfWatch, Tracker, WifiTracker, share_pack, share_parse, unit_code  # noqa: E402
+from urllib.parse import unquote  # noqa: E402
+from detect import History, Hunt, Near, Peers, RfWatch, is_fixed, Tracker, WifiTracker, share_pack, share_parse, unit_code  # noqa: E402
 
 HUB = os.environ.get('HUB') == '1'      # 1이면 들고 다니는 감지기(허브) 화면
 UNIT = '들고 다니는 감지기' if HUB else os.environ.get('UNIT', '1학년 1,2반')
@@ -36,6 +37,18 @@ WIFI = [(b'AndroidAP_7731', bytes([0x7A, 1, 2, 3, 4, 5]), 6, -55, 3, 0),
         (b'DIRECT-xy-Tab', bytes([0x12, 1, 2, 3, 4, 6]), 1, -62, 3, 0),
         (b'school-ap', bytes([0x00, 1, 2, 3, 4, 7]), 11, -85, 3, 0),
         (b'SCOUT-2F-B', bytes([0x28, 1, 2, 3, 4, 8]), 6, -50, 3, 0)]
+names = {}
+
+
+def with_names(rows, wifi=False):
+    for r in rows:
+        if names.get(r['a']):
+            r['u'] = names[r['a']]
+        a = bytes.fromhex(r['a'])
+        r['fx'] = not a[0] & 2 if wifi else is_fixed(tr.devs[a][0], a) if a in tr.devs else True
+    return rows
+
+
 last_w = [0]
 T0 = int(time.time())
 FAKE = [
@@ -86,6 +99,13 @@ class H(BaseHTTPRequestHandler):
                         label = (n[0] if n else "와이파이 신호") if k == "whunt" else \
                             ((d[1] or "종류 모름") + (" · " + d[2] if d[2] else "")) if d else "블루투스 기기"
                         hunt.start(now, addr, k == "whunt", label)
+                elif k == "name":
+                    a, _, n = v.partition(".")
+                    n = unquote(n)
+                    if n:
+                        names[a] = n
+                    else:
+                        names.pop(a, None)
                 elif k == "peak":
                     hunt.clear_peak()
                 elif k == "th":
@@ -100,7 +120,13 @@ class H(BaseHTTPRequestHandler):
         if hunt.active(now):   # 가까워졌다 멀어지는 가상 신호
             hunt.feed(ms, int(-62 + 24 * math.sin(time.time() / 6) + (ms % 7) - 3))
         if path == "/t":
-            body = json.dumps(hunt.status(now, ms)).encode()
+            d = hunt.status(now, ms)
+            if d['on']:
+                with_names([d], d['w'])
+            body = json.dumps(d).encode()
+            ctype = "application/json"
+        elif path == "/names":
+            body = json.dumps(names).encode()
             ctype = "application/json"
         elif path == "/h":
             d = hist.dump(now)
@@ -110,9 +136,9 @@ class H(BaseHTTPRequestHandler):
         elif path in ("/s", "/cmd"):
             body = json.dumps({
                 "unit": UNIT, "alerts": tr.alert_count(now) + wt.alert_count(now), "wok": True,
-                "rf": rf.status(now), "wifi": wt.snapshot(now),
+                "rf": rf.status(now), "wifi": with_names(wt.snapshot(now), True),
                 "th": tr.rssi_min, "counts": [wt.alert_count(now), tr.alert_count(now), 0], "base": len(tr.base) + len(wt.base),
-                "learn": tr.learning_left(now), "hunt": hunt.active(now), "total": len(tr.devs), "devs": tr.snapshot(now), "peers": peers.status(now),
+                "learn": tr.learning_left(now), "hunt": hunt.active(now), "total": len(tr.devs), "devs": with_names(tr.snapshot(now)), "nm": len(names), "peers": peers.status(now),
                 "role": "hub" if HUB else "fixed", "ssid": "SCOUT-T" if HUB else "SCOUT",
                 "near": near.status(now) if HUB else None, "apleft": None if HUB else max(0, 300 - (now - T0)),
             }).encode()

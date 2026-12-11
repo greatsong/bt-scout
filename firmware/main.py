@@ -5,6 +5,7 @@
 
 import asyncio
 import json
+import os
 import time
 
 import bluetooth
@@ -14,10 +15,18 @@ from machine import ADC, Pin, WDT
 
 import config
 from detect import (History, Hunt, Near, Peers, RfWatch, Tracker, WifiTracker, alive_blink,
-                    expand_frame, hub_frame, hunt_frame, keep_pulse, led_frame, limit_current, share_parse, share_sender,
+                    expand_frame, hub_frame, hunt_frame, is_fixed, led_frame, limit_current, share_parse, share_sender,
                     unit_code)
 
+
+def keep_pulse(tick, every, secs):
+    """보조배터리가 꺼지지 않게 LED를 번쩍일 차례면 True. tick은 0.1초마다 1씩 느는 수."""
+    period = max(10, int(every * 10))
+    return tick % period >= period - max(1, int(secs * 10))
+
+
 SETTINGS = "settings.json"
+NAMES = "names.json"     # 사람이 붙인 기기 이름: {"주소 12글자": "2층 교무실 앞 TV"}
 
 # ---------- LED 줄 신호 ----------
 # 피코 2 W(RP2350)에서는 neopixel 모듈이 CPU로 만드는 신호의 시간이 어긋나, LED가 색과 밝기를
@@ -162,6 +171,70 @@ def save_settings():
         print("설정 저장 실패:", e)
 
 
+names = {}
+
+
+def load_names():
+    try:
+        with open(NAMES) as f:
+            names.update(json.load(f))
+    except Exception:
+        pass
+
+
+def unquote(s):
+    """주소창 글자(%EA%B0%80)를 한글로 되돌린다."""
+    src = s.encode()
+    out = bytearray()
+    i = 0
+    while i < len(src):
+        if src[i] == 37 and i + 2 < len(src):   # 37은 %
+            out.append(int(src[i + 1:i + 3].decode(), 16))
+            i += 3
+        else:
+            out.append(src[i])
+            i += 1
+    return bytes(out).decode()
+
+
+def set_name(addr, name):
+    """기기에 이름을 붙이고 피코에 저장한다. 빈 이름이면 지운다. 안 되면 까닭을 돌려준다."""
+    key = "".join("%02x" % x for x in addr)
+    old = names.get(key)
+    name = "".join(c for c in name if ord(c) >= 32).strip()[:30]
+    if not name:
+        names.pop(key, None)
+    elif old is None and len(names) >= 60:
+        return "이름은 60개까지 저장할 수 있습니다. 설정 탭에서 안 쓰는 이름을 지워 주세요."
+    else:
+        names[key] = name
+    try:
+        # 쓰다가 전원이 꺼져도 예전 이름이 남도록, 다 쓴 뒤에 바꿔 끼운다.
+        with open(NAMES + ".new", "w") as f:
+            json.dump(names, f)
+        os.rename(NAMES + ".new", NAMES)
+    except Exception as e:
+        if old is None:
+            names.pop(key, None)
+        else:
+            names[key] = old
+        log_error("이름 저장", e)
+        return "피코에 저장하지 못했습니다."
+    return None
+
+
+def with_names(rows, wifi=False):
+    """화면 목록에 붙인 이름(u)과, 주소가 바뀌지 않는 기기인지(fx)를 더한다."""
+    for r in rows:
+        u = names.get(r["a"])
+        if u:
+            r["u"] = u
+        a = bytes.fromhex(r["a"])
+        d = tr.devs.get(a)
+        r["fx"] = not a[0] & 2 if wifi else is_fixed(d[0], a) if d else True
+    return rows
+
+
 def learning():
     return tr.learning_left(time.time()) > 0
 
@@ -178,6 +251,9 @@ def alert_total(now):
 
 # ---------- 블루투스 스캔 ----------
 ble = bluetooth.BLE()
+# 들고 다니는 감지기는 기기에게 이름을 물어보며 듣는다(이름을 알려 주는 기기가 늘어난다).
+# 화면이 자주 끊기면 config.py에 HUB_ACTIVE = False 를 적는다.
+ACTIVE = config.BLE_ACTIVE or (HUB and getattr(config, "HUB_ACTIVE", True))
 
 
 def ble_irq(event, data):
@@ -211,7 +287,7 @@ def start_scan():
     else:
         # 와이파이가 꺼져 있으면 안테나가 비므로 더 오래 듣는다.
         win = config.BLE_WINDOW_MS if state["ap_on"] else getattr(config, "BLE_WINDOW_MS_NOAP", 100)
-        ble.gap_scan(0, config.BLE_INTERVAL_MS * 1000, win * 1000, config.BLE_ACTIVE)
+        ble.gap_scan(0, config.BLE_INTERVAL_MS * 1000, win * 1000, ACTIVE)
 
 
 # ---------- 확인용 와이파이 ----------
@@ -306,14 +382,16 @@ def status_json():
         "alerts": alert_total(now),
         "counts": counts(now),
         "wok": state["wok"],
-        "wifi": wt.snapshot(now),
+        "wifi": with_names(wt.snapshot(now), True),
         "rf": rf.status(now) if config.RF_SENSOR else None,
         "th": tr.rssi_min,
         "base": len(tr.base) + len(wt.base),
         "learn": tr.learning_left(now),
         "hunt": hunt.active(now),
         "total": len(tr.devs),
-        "devs": tr.snapshot(now, 30),
+        "devs": with_names(tr.snapshot(now, 30)),
+        "nm": len(names),
+        "nerr": state.pop("nerr", None),
         "peers": peers.status(now) if SHARE else [],
     })
 
@@ -331,10 +409,12 @@ def record(now):
     n_hot, n_bt, n_rf = counts(now)
     hist.sample(now, n_hot, n_bt)
     for addr, kind, name, rssi in tr.alerts(now):
-        label = (kind or "종류 모름") + (" · " + name if name else "")
+        u = names.get("".join("%02x" % x for x in addr)) or name
+        label = (kind or "종류 모름") + (" · " + u if u else "")
         hist.note(now, addr, "bt", label, rssi)
     for bssid, ssid, kind, rssi in wt.alerts(now):
-        hist.note(now, bssid, "hot", (ssid or "(이름 숨김)") + " · " + kind, rssi)
+        u = names.get("".join("%02x" % x for x in bssid))
+        hist.note(now, bssid, "hot", (u or ssid or "(이름 숨김)") + " · " + kind, rssi)
 
 
 def hunt_label(addr, wifi):
@@ -356,6 +436,11 @@ def command(query):
             else:
                 addr = bytes.fromhex(v)
                 hunt.start(time.time(), addr, k == "whunt", hunt_label(addr, k == "whunt"))
+        elif k == "name":
+            a, _, n = v.partition(".")
+            addr = bytes.fromhex(a)
+            if len(addr) == 6:
+                state["nerr"] = set_name(addr, unquote(n))
         elif k == "peak":
             hunt.clear_peak()
         elif k == "th":
@@ -392,7 +477,13 @@ async def handle(reader, writer):
             body = history_json()
             ctype = "application/json"
         elif path == "/t":
-            body = json.dumps(hunt.status(time.time(), time.ticks_ms()))
+            d = hunt.status(time.time(), time.ticks_ms())
+            if d["on"]:
+                with_names([d], d["w"])
+            body = json.dumps(d)
+            ctype = "application/json"
+        elif path == "/names":
+            body = json.dumps(names)
             ctype = "application/json"
         elif path == "/cmd":
             command(query)
@@ -571,6 +662,7 @@ async def indicator():
 
 async def main():
     load_settings()
+    load_names()
     state["ap_until"] = time.time() + AP_WINDOW
     start_ap()                      # 와이파이를 먼저 세운 뒤에 블루투스를 켠다
     await asyncio.start_server(handle, "0.0.0.0", 80)

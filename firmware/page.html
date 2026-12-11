@@ -143,6 +143,10 @@ details.grp .card{background:var(--bg)}
 .hbtn button.main{background:#ffd24a;border-color:#ffd24a;color:#2b2000;font-weight:700}
 .mk{display:flex;justify-content:space-between;padding:6px 2px;border-bottom:1px solid var(--line)}
 .mk.top{font-weight:800;color:var(--bad)}
+.card,.pickrow>div{overflow-wrap:anywhere}
+.mac{font-variant-numeric:tabular-nums;white-space:nowrap}
+button.sm{padding:5px 10px;font-size:13.5px;margin-top:7px}
+.pbtn{display:flex;gap:6px;flex:none}
 .pickrow{display:flex;justify-content:space-between;align-items:center;gap:10px}
 @media(prefers-reduced-motion:reduce){.sweep,.blip.al:after{animation:none}}
 </style>
@@ -189,11 +193,12 @@ details.grp .card{background:var(--bg)}
 <div id="hon" style="display:none">
 <div class="scope">
   <div class="st" id="hname">-</div>
+  <div class="hmeta" id="hid"></div>
   <div class="hbig" id="hval">-<small>dBm</small></div>
   <div class="hseg" id="hseg"></div>
   <div class="htrend" id="htrend"></div>
   <div class="hmeta"><span>최고 <b id="hpk">-</b></span><span>받은 신호 <b id="hn">0</b>개</span><span>남은 시간 <b id="hleft">-</b></span></div>
-  <div class="hbtn"><button class="main" onclick="mark()">이 자리 기록</button><button id="hsnd" onclick="sound()">소리 켜기</button><button onclick="hcmd('peak=1')">최고값 지우기</button><button onclick="huntStop()">끝내기</button></div>
+  <div class="hbtn"><button class="main" onclick="mark()">이 자리 기록</button><button id="hsnd" onclick="sound()">소리 켜기</button><button id="hname2" onclick="if(HUNT)rename(HUNT.a)">이름 쓰기</button><button onclick="hcmd('peak=1')">최고값 지우기</button><button onclick="huntStop()">끝내기</button></div>
 </div>
 <h2>자리별 기록 (센 순서)</h2>
 <div class="card" id="marks"></div>
@@ -255,6 +260,11 @@ details.grp .card{background:var(--bg)}
   <div class="ctl"><span>기준 기기 <b id="base">0</b>대</span>
   <button onclick="learn()">기준 측정 (60초)</button><button onclick="clearBase()">기준 지우기</button></div>
   <div class="sub">사람이 들어오기 전 빈 교실일 때만 누릅니다. 늘 켜져 있는 기기와 주변 공유기를 감지에서 뺍니다.</div>
+</div>
+<div class="card" id="nmbox" style="display:none">
+  <b>이름 붙인 기기</b>
+  <div class="sub">이름은 이 감지기 안에 저장되어 전원을 꺼도 남습니다.</div>
+  <div id="nmlist"></div>
 </div>
 <div class="card">
   <div class="ctl"><button onclick="wipe()">이 화면에 모아 둔 기록 지우기</button></div>
@@ -431,10 +441,35 @@ function setH(h){HOURS=h;save();drawMap()}
 function wipe(){if(confirm('이 휴대 기기에 모아 둔 모든 감지기의 기록을 지울까요?')){MEM={};save();getH()}}
 var OPEN={};
 function tog(k,el){OPEN[k]=el.open}
+function mac(a){return (String(a).toUpperCase().match(/../g)||[]).join(':')}
+// ---------- 기기 이름 붙이기 ----------
+var NAMES={};
+function canName(){return !!S&&S.nm!=null}
+function btName(x){return x.u||(x.k||'종류 모름')+(x.n?' · '+x.n:'')}
+function idLine(x){return '<span class="mac">'+mac(x.a)+'</span>'+(x.fx===false?' · 번호가 바뀔 수 있음':'')}
+function rename(a){
+  var all=((S&&S.devs)||[]).concat((S&&S.wifi)||[]).concat(HUNT?[HUNT]:[]),x=null;
+  all.forEach(function(d){if(d.a===a&&(!x||d.u))x=d});
+  var old=(x&&x.u)||NAMES[a]||'';
+  var v=prompt('이 기기의 이름 (예: 2층 교무실 앞 TV)\n'+mac(a)+(x&&x.fx===false?'\n\n이 기기는 번호를 스스로 바꿀 수 있어 이름이 곧 풀릴 수 있습니다.':'')+(old?'\n\n비워 두면 이름을 지웁니다.':''),old);
+  if(v===null||v.trim()===old)return;
+  hcmd('name='+a+'.'+encodeURIComponent(v.trim().slice(0,30))).then(function(s){
+    if(!s||s.nerr){alert(s?s.nerr:'저장하지 못했습니다. 감지기와 연결을 확인한 뒤 다시 해 보세요.');return}
+    getNames();show(s);if(HUNT)huntPoll();
+  });
+}
+function getNames(){
+  fetchT('/names').then(function(d){NAMES=d;drawNames()}).catch(function(){});
+}
+function drawNames(){
+  var k=Object.keys(NAMES).sort(function(a,b){return NAMES[a]<NAMES[b]?-1:1});
+  $('nmbox').style.display=canName()?'':'none';
+  $('nmlist').innerHTML=k.length?k.map(function(a){return '<div class="mk"><span>'+esc(NAMES[a])+'<div class="sub mac">'+mac(a)+'</div></span><button class="sm" onclick="rename(\''+a+'\')">고치기</button></div>'}).join(''):'<div class="sub">아직 없습니다. 탐색 탭에서 "이름" 단추를 누르세요.</div>';
+}
 function card(x){
   var pct=Math.max(0,Math.min(100,(x.r+100)*100/60));
   return '<div class="card'+(x.al&&!x.gone?' al':'')+(x.gone?' gone':'')+'"><div class="row"><div><b><span class="k" style="background:var(--'+x.c+')"></span>'+x.t+'</b><div class="sub">'+x.s+' · '+(x.age<3?'방금':x.age+'초 전')+'</div></div><div style="text-align:right">'+
-    '<span class="tag'+(x.tag==='감지'?' bad':'')+'">'+x.tag+'</span><div class="r">'+x.r+' dBm</div></div></div><div class="bar"><i style="width:'+pct+'%"></i></div></div>';
+    '<span class="tag'+(x.tag==='감지'?' bad':'')+'">'+x.tag+'</span><div class="r">'+x.r+' dBm</div></div></div><div class="bar"><i style="width:'+pct+'%"></i></div>'+(canName()&&x.a?'<button class="sm" onclick="rename(\''+x.a+'\')">'+(x.u?'이름 고치기':'이름 붙이기')+'</button>':'')+'</div>';
 }
 function grp(key,title,list){
   if(!list.length)return '';
@@ -443,8 +478,8 @@ function grp(key,title,list){
 function lists(s){
   // 지금 잡히는 것과 조금 전까지 잡히던 것을 나눈다. 와이파이는 훑는 간격이 길어 기준 시간을 길게 둔다.
   var all=[];
-  (s.devs||[]).forEach(function(d){all.push({c:'bt',t:esc(d.k||'종류 모름')+(d.n?' · '+esc(d.n):''),s:'블루투스 #'+d.id,r:d.r,age:d.age,al:d.al,b:d.b,strong:d.r>=s.th,win:WIN})});
-  (s.wifi||[]).forEach(function(d){all.push({c:'hot',t:esc(d.s),s:esc(d.k)+' · 채널 '+d.ch,r:d.r,age:d.age,al:d.al,b:d.b,strong:d.al,win:Math.max(75,WIN)})});
+  (s.devs||[]).forEach(function(d){all.push({a:d.a,u:d.u,c:'bt',t:esc(btName(d)),s:(d.u?esc((d.k||'종류 모름')+(d.n?' · '+d.n:'')):'블루투스')+' · '+idLine(d),r:d.r,age:d.age,al:d.al,b:d.b,strong:d.r>=s.th,win:WIN})});
+  (s.wifi||[]).forEach(function(d){all.push({a:d.a,u:d.u,c:'hot',t:esc(d.u||d.s),s:(d.u?esc(d.s)+' · ':'')+esc(d.k)+' · 채널 '+d.ch+' · '+idLine(d),r:d.r,age:d.age,al:d.al,b:d.b,strong:d.al,win:Math.max(75,WIN)})});
   var near=[],weak=[],gone=[],base=[];
   all.forEach(function(x){
     if(x.b){x.tag='기준 기기';base.push(x)}
@@ -469,7 +504,7 @@ function show(s){
   $('apnote').textContent=s.apleft!=null?'이 감지기의 와이파이는 '+Math.max(1,Math.ceil(s.apleft/60))+'분 뒤 꺼집니다(화면을 보는 동안은 켜져 있음). 다시 켜려면 BOOTSEL 단추를 2초 누릅니다.':'';
   if(moved&&TAB==='all')drawMap();
   var who=HUB?(NEAR?NEAR+' 근처':'내 주변'):s.unit;
-  if(CUR!==s.unit){CUR=s.unit;if(!SEL||!MEM[SEL])SEL=CUR;getH()}
+  if(CUR!==s.unit){CUR=s.unit;NAMES={};if(s.nm!=null)getNames();if(!SEL||!MEM[SEL])SEL=CUR;getH()}
   $('th').textContent=s.th;$('base').textContent=s.base;
   var b=$('banner');
   if(s.learn>0){b.className='st learn';b.textContent=who+' · 기준 측정 중 '+s.learn+'초'}
@@ -532,7 +567,9 @@ function recent(ms){var now=Date.now(),m=null;HS.forEach(function(x){if(now-x[0]
 function drawHunt(){
   $('hon').style.display=HUNT?'':'none';$('hoff').style.display=HUNT?'none':'';
   if(!HUNT){drawPick();return}
-  var h=HUNT;$('hname').textContent=(h.w?'와이파이 · ':'블루투스 · ')+h.label;
+  var h=HUNT;$('hname').textContent=(h.w?'와이파이 · ':'블루투스 · ')+(h.u||h.label);
+  $('hid').innerHTML=(h.u?'<span>'+esc(h.label)+'</span>':'')+'<span>'+idLine(h)+'</span>';
+  $('hname2').style.display=canName()?'':'none';$('hname2').textContent=h.u?'이름 고치기':'이름 쓰기';
   $('hval').className='hbig'+(h.lost?' lost':'');
   $('hval').innerHTML=(h.r==null?'-':h.r)+'<small>dBm</small>';
   var t='';for(var i=0;i<10;i++)t+='<i class="'+(i<h.bars?'on'+(h.bars>=8?' near':''):'')+'"></i>';$('hseg').innerHTML=t;
@@ -552,12 +589,15 @@ function drawMarks(){
   $('marks').innerHTML=m.map(function(x){return '<div class="mk'+(top-x.r<=5?' top':'')+'"><span>'+x.n+'번 자리</span><span class="r">'+x.r+' dBm</span></div>'}).join('')
     +'<div class="sub" style="margin-top:6px">가장 센 값과 5 dBm 안쪽인 자리는 서로 구분되지 않습니다. 굵게 표시된 자리를 다시 재 보세요.</div>';
 }
+function pickRow(x,title,more,w){
+  return '<div class="card pickrow"><div><b>'+esc(title)+'</b>'+(more?'<div class="sub">'+esc(more)+'</div>':'')+'<div class="sub">'+idLine(x)+' · '+x.r+' dBm</div></div><div class="pbtn">'+(canName()?'<button onclick="rename(\''+x.a+'\')">이름</button>':'')+'<button onclick="huntStart(\''+x.a+'\','+w+')">찾기</button></div></div>';
+}
 function drawPick(){
   if(!S||HUNT)return;
   var d=(S.devs||[]).filter(function(x){return x.age<=Math.max(WIN,20)&&!x.b}).sort(function(a,b){return b.r-a.r}).slice(0,12);
-  $('hbt').innerHTML=d.length?d.map(function(x){return '<div class="card pickrow"><div><b>'+esc(x.k||'종류 모름')+'</b>'+(x.n?' · '+esc(x.n):'')+'<div class="sub">'+x.id+' · '+x.r+' dBm</div></div><button onclick="huntStart(\''+x.a+'\',0)">찾기</button></div>'}).join(''):'<div class="card"><span class="sub">지금 잡히는 블루투스 기기가 없습니다.</span></div>';
+  $('hbt').innerHTML=d.length?d.map(function(x){return pickRow(x,btName(x),x.u?(x.k||'종류 모름')+(x.n?' · '+x.n:''):'',0)}).join(''):'<div class="card"><span class="sub">지금 잡히는 블루투스 기기가 없습니다.</span></div>';
   var w=(S.wifi||[]).filter(function(x){return x.age<=90&&!x.b}).sort(function(a,b){return b.r-a.r}).slice(0,8);
-  $('hwf').innerHTML=w.length?w.map(function(x){return '<div class="card pickrow"><div><b>'+esc(x.s)+'</b><div class="sub">'+esc(x.k)+' · '+x.r+' dBm</div></div><button onclick="huntStart(\''+x.a+'\',1)">찾기</button></div>'}).join(''):'<div class="card"><span class="sub">지금 잡히는 와이파이 신호가 없습니다.</span></div>';
+  $('hwf').innerHTML=w.length?w.map(function(x){return pickRow(x,x.u||x.s,(x.u?x.s+' · ':'')+x.k,1)}).join(''):'<div class="card"><span class="sub">지금 잡히는 와이파이 신호가 없습니다.</span></div>';
 }
 function sound(){
   SND=!SND;
