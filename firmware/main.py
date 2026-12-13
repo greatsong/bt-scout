@@ -4,6 +4,7 @@
 # (고정 감지기는 켠 뒤 5분, BOOTSEL 단추를 2초 누른 뒤 5분 동안만 와이파이 SCOUT를 켠다)
 
 import asyncio
+import gc
 import json
 import os
 import time
@@ -15,18 +16,13 @@ from machine import ADC, Pin, WDT
 
 import config
 from detect import (History, Hunt, Near, Peers, RfWatch, Tracker, WifiTracker, alive_blink,
-                    expand_frame, hub_frame, hunt_frame, is_fixed, led_frame, limit_current, share_parse, share_sender,
-                    unit_code)
-
-
-def keep_pulse(tick, every, secs):
-    """보조배터리가 꺼지지 않게 LED를 번쩍일 차례면 True. tick은 0.1초마다 1씩 느는 수."""
-    period = max(10, int(every * 10))
-    return tick % period >= period - max(1, int(secs * 10))
+                    clean_name, expand_frame, hub_frame, hunt_frame, is_fixed, keep_pulse, led_frame,
+                    limit_current, share_parse, share_sender, unit_code, unquote)
 
 
 SETTINGS = "settings.json"
 NAMES = "names.json"     # 사람이 붙인 기기 이름: {"주소 12글자": "2층 교무실 앞 TV"}
+NAMES_MAX = getattr(config, "NAMES_MAX", 200)   # 200개여도 파일은 20KB 안팎
 
 # ---------- LED 줄 신호 ----------
 # 피코 2 W(RP2350)에서는 neopixel 모듈이 CPU로 만드는 신호의 시간이 어긋나, LED가 색과 밝기를
@@ -182,32 +178,19 @@ def load_names():
         pass
 
 
-def unquote(s):
-    """주소창 글자(%EA%B0%80)를 한글로 되돌린다."""
-    src = s.encode()
-    out = bytearray()
-    i = 0
-    while i < len(src):
-        if src[i] == 37 and i + 2 < len(src):   # 37은 %
-            out.append(int(src[i + 1:i + 3].decode(), 16))
-            i += 3
-        else:
-            out.append(src[i])
-            i += 1
-    return bytes(out).decode()
-
 
 def set_name(addr, name):
     """기기에 이름을 붙이고 피코에 저장한다. 빈 이름이면 지운다. 안 되면 까닭을 돌려준다."""
     key = "".join("%02x" % x for x in addr)
     old = names.get(key)
-    name = "".join(c for c in name if ord(c) >= 32).strip()[:30]
+    name = clean_name(name)
     if not name:
         names.pop(key, None)
-    elif old is None and len(names) >= 60:
-        return "이름은 60개까지 저장할 수 있습니다. 설정 탭에서 안 쓰는 이름을 지워 주세요."
+    elif old is None and len(names) >= NAMES_MAX:
+        return "이름은 %d개까지 저장할 수 있습니다. 설정 탭에서 안 쓰는 이름을 지워 주세요." % NAMES_MAX
     else:
         names[key] = name
+    gc.collect()   # 이름이 많으면 파일 내용이 커지므로 쓰기 전에 메모리를 정리한다
     try:
         # 쓰다가 전원이 꺼져도 예전 이름이 남도록, 다 쓴 뒤에 바꿔 끼운다.
         with open(NAMES + ".new", "w") as f:
@@ -440,7 +423,10 @@ def command(query):
             a, _, n = v.partition(".")
             addr = bytes.fromhex(a)
             if len(addr) == 6:
-                state["nerr"] = set_name(addr, unquote(n))
+                try:
+                    state["nerr"] = set_name(addr, unquote(n))
+                except ValueError:
+                    state["nerr"] = "이름의 글자를 읽지 못했습니다. 다시 써 주세요."
         elif k == "peak":
             hunt.clear_peak()
         elif k == "th":
@@ -483,6 +469,7 @@ async def handle(reader, writer):
             body = json.dumps(d)
             ctype = "application/json"
         elif path == "/names":
+            gc.collect()   # 이름 200개면 응답이 20KB쯤 되므로 만들기 전에 메모리를 정리한다
             body = json.dumps(names)
             ctype = "application/json"
         elif path == "/cmd":

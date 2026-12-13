@@ -3,7 +3,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "firmware"))
-from detect import History, Hunt, Near, hub_frame, hub_level, Peers, alive_blink, share_sender, hunt_frame, RfWatch, expand_frame, limit_current, Tracker, WifiTracker, is_fixed, keep_pulse, led_frame, parse, share_pack, share_parse, unit_code, unit_name  # noqa: E402
+from detect import clean_name, unquote, History, Hunt, Near, hub_frame, hub_level, Peers, alive_blink, share_sender, hunt_frame, RfWatch, expand_frame, limit_current, Tracker, WifiTracker, is_fixed, keep_pulse, led_frame, parse, share_pack, share_parse, unit_code, unit_name  # noqa: E402
 
 IPHONE = bytes([2, 1, 0x1A, 7, 0xFF, 0x4C, 0x00, 0x10, 0x03, 1, 2, 3])
 AIRPODS = bytes([6, 0xFF, 0x4C, 0x00, 0x07, 0x01, 0x00])
@@ -343,6 +343,26 @@ class KeepAwakeTest(unittest.TestCase):
         ma = sum(sum(c) for c in f) * 16 / 255
         self.assertTrue(140 < ma <= 150)
 
+
+
+class NameTest(unittest.TestCase):
+    def test_unquote_korean(self):
+        self.assertEqual(unquote("2%EC%B8%B5%20TV"), "2층 TV")
+
+    def test_unquote_plain_and_short_percent(self):
+        self.assertEqual(unquote("abc"), "abc")
+        self.assertEqual(unquote("50%"), "50%")
+
+    def test_unquote_bad(self):
+        with self.assertRaises(ValueError):
+            unquote("%zz")
+        with self.assertRaises(ValueError):
+            unquote("%EC%B8")          # 한글이 중간에 잘림
+
+    def test_clean_name(self):
+        self.assertEqual(clean_name("  교무실\n TV "), "교무실 TV")
+        self.assertEqual(len(clean_name("가" * 50)), 30)
+        self.assertEqual(clean_name("   "), "")
 
 if __name__ == "__main__":
     unittest.main()

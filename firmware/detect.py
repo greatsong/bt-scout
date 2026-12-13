@@ -440,6 +440,30 @@ def keep_pulse(tick, every, secs):
     return tick % period >= period - max(1, int(secs * 10))
 
 
+# ---------- 기기 이름 ----------
+def unquote(s):
+    """주소창 글자(%EA%B0%80)를 한글로 되돌린다. 잘못된 글자가 섞이면 ValueError."""
+    src = s.encode()
+    out = bytearray()
+    i = 0
+    while i < len(src):
+        if src[i] == 37 and i + 2 < len(src):   # 37은 %
+            out.append(int(src[i + 1:i + 3].decode(), 16))
+            i += 3
+        else:
+            out.append(src[i])
+            i += 1
+    try:
+        return bytes(out).decode()
+    except UnicodeError:
+        raise ValueError("글자를 읽지 못함")
+
+
+def clean_name(name, limit=30):
+    """보이지 않는 글자를 빼고 앞뒤 빈칸을 지운 뒤 limit 글자로 자른다."""
+    return "".join(c for c in name if ord(c) >= 32).strip()[:limit]
+
+
 # ---------- 정밀 탐색: 고른 기기 하나의 신호 세기를 빠르게 따라간다 ----------
 class Hunt:
     """감지기를 손에 들고 다니며 신호가 나오는 곳을 좁혀 갈 때 쓴다.
