@@ -178,7 +178,6 @@ def load_names():
         pass
 
 
-
 def set_name(addr, name):
     """기기에 이름을 붙이고 피코에 저장한다. 빈 이름이면 지운다. 안 되면 까닭을 돌려준다."""
     key = "".join("%02x" % x for x in addr)
