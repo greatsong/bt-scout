@@ -3,7 +3,7 @@ import sys
 import unittest
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "firmware"))
-from detect import clean_name, unquote, History, Hunt, Near, hub_frame, hub_level, Peers, alive_blink, share_sender, hunt_frame, RfWatch, expand_frame, limit_current, Tracker, WifiTracker, is_fixed, keep_pulse, led_frame, parse, share_pack, share_parse, unit_code, unit_name  # noqa: E402
+from detect import clean_name, decode_name, unquote, History, Hunt, Near, hub_frame, hub_level, Peers, alive_blink, share_sender, hunt_frame, RfWatch, expand_frame, limit_current, Tracker, WifiTracker, is_fixed, keep_pulse, led_frame, parse, share_pack, share_parse, unit_code, unit_name  # noqa: E402
 
 IPHONE = bytes([2, 1, 0x1A, 7, 0xFF, 0x4C, 0x00, 0x10, 0x03, 1, 2, 3])
 AIRPODS = bytes([6, 0xFF, 0x4C, 0x00, 0x07, 0x01, 0x00])
@@ -363,6 +363,32 @@ class NameTest(unittest.TestCase):
         self.assertEqual(clean_name("  교무실\n TV "), "교무실 TV")
         self.assertEqual(len(clean_name("가" * 50)), 30)
         self.assertEqual(clean_name("   "), "")
+
+
+class AdvNameTest(unittest.TestCase):
+    def adv(self, t, raw):
+        return bytes([len(raw) + 1, t]) + raw
+
+    def test_complete_korean(self):
+        self.assertEqual(parse(self.adv(0x09, "철수의 폰".encode()))[1], "철수의 폰")
+
+    def test_korean_cut_in_middle(self):
+        raw = "철수의 갤럭시".encode()[:-1]       # 마지막 글자가 2바이트만 옴
+        self.assertEqual(parse(self.adv(0x08, raw))[1], "철수의 갤럭…")
+
+    def test_short_name_mark(self):
+        self.assertEqual(decode_name(b"Galaxy S", True), "Galaxy S…")
+        self.assertEqual(decode_name(b"Galaxy S24"), "Galaxy S24")
+
+    def test_garbage(self):
+        self.assertEqual(decode_name(b"\xff\xfe\xfd\xfc\xfb"), "")
+
+    def test_full_name_not_overwritten_by_short(self):
+        t = Tracker()
+        a = bytes(6)
+        t.seen(0, 1, a, -50, self.adv(0x09, "철수의 갤럭시".encode()))
+        t.seen(1, 1, a, -50, self.adv(0x08, "철수의 갤럭".encode()))
+        self.assertEqual(t.devs[a][2], "철수의 갤럭시")
 
 if __name__ == "__main__":
     unittest.main()

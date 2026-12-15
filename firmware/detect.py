@@ -57,6 +57,28 @@ def _apple_kind(body):
     return "Apple 기기"
 
 
+def decode_name(body, short=False):
+    """광고 속 이름을 글자로 바꾼다.
+
+    휴대전화는 긴 이름을 바이트 단위로 잘라 보내므로, 한글(한 글자 3바이트)이 중간에서
+    잘리는 일이 많다. 예전에는 이때 이름 전체를 버렸다. 이제 깨진 끝의 1~3바이트만
+    떼어 내고 앞부분을 살린다. 잘린 이름(short)이면 끝에 …을 붙인다.
+    """
+    body = bytes(body)
+    for cut in range(4):
+        if cut > len(body):
+            break
+        try:
+            name = body[:len(body) - cut].decode("utf-8")
+        except Exception:
+            continue
+        name = "".join(c for c in name if ord(c) >= 32).strip()
+        if name and (short or cut):
+            name += "…"
+        return name
+    return ""
+
+
 def parse(adv):
     """광고 자료에서 (기기 종류 추정, 이름)을 꺼낸다. 모르면 빈 문자열."""
     kind = ""
@@ -76,10 +98,7 @@ def parse(adv):
             elif cid in COMPANIES:
                 kind = COMPANIES[cid] + " 기기"
         elif t in (0x08, 0x09):
-            try:
-                name = bytes(body).decode("utf-8")
-            except Exception:
-                name = ""
+            name = decode_name(body, t == 0x08)
         elif t in (0x02, 0x03, 0x16) and len(body) >= 2 and not kind:
             uuid = body[0] | (body[1] << 8)
             if uuid in SERVICES:
@@ -139,8 +158,8 @@ class Tracker:
             kind, name = parse(adv)
             if kind:
                 d[_KIND] = kind
-            if name:
-                d[_NAME] = name
+            if name and not (name.endswith("…") and d[_NAME].startswith(name[:-1])):
+                d[_NAME] = name   # 이미 아는 온전한 이름을 잘린 이름으로 덮어쓰지 않는다
         if d[_RSSI] >= self.rssi_min:
             if d[_S_LAST] is None or now - d[_S_LAST] > self.gap:
                 d[_S_FIRST] = now
